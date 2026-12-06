@@ -386,6 +386,7 @@ function fullState(): CampaignState {
           wikiPage: '',
           enabled: true,
           knownLocation: false,
+          completed: false,
           quest: '',
           observeFrom: [],
           clues: [
@@ -428,6 +429,7 @@ function fullState(): CampaignState {
           wikiPage: '',
           enabled: true,
           knownLocation: false,
+          completed: false,
           quest: '',
           observeFrom: [],
           clues: [

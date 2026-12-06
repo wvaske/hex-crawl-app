@@ -746,6 +746,7 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
     scaleVisibility: z.number().int().min(0).max(2).optional(),
     enabled: z.boolean().optional(),
     knownLocation: z.boolean().optional(),
+    completed: z.boolean().optional(),
     /** Multi-hex footprint (issue #69): members beside the anchor q/r. */
     area: z
       .array(z.object({ q: z.number().int(), r: z.number().int() }))
@@ -824,6 +825,7 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       wikiPage: input.wikiPage || existing?.wikiPage || '',
       enabled: input.enabled ?? existing?.enabled ?? true,
       knownLocation: input.knownLocation ?? existing?.knownLocation ?? false,
+      completed: input.completed ?? existing?.completed ?? false,
       quest: input.quest || existing?.quest || '',
       clues: input.clues.length
         ? input.clues.map((cl, i) => ({

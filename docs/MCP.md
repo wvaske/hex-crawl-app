@@ -347,7 +347,7 @@ missing/wrong key returns `401 {"error": "Unauthorized"}`.
 `type?` (one of `lair`, `dungeon`, `settlement`, `ruin`, `landmark`,
 `region`, `lore`, `hazard`, `cache`, `other`), `glyph?`, `dmNotes?`,
 `wikiPage?`, `showLabel?`, `scaleVisibility?` (0-2), `enabled?`,
-`knownLocation?`, `quest?`, `clues?` (array of `{text, gate?,
+`knownLocation?`, `completed?` (green checkmark on the pin; omitted keeps the stored value), `quest?`, `clues?` (array of `{text, gate?,
 indicatesDirection?, indicatesDistance?, revealsLocation?}`). Direction and Distance
 are independent opt-ins. Distance appends “— N hexes away” using the nearest
 region member; it does not reveal the source pin.

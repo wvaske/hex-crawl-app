@@ -546,6 +546,8 @@ export const ContentUpsertCommand = z.object({
     wikiPage: z.string().max(300).default(''),
     enabled: z.boolean().default(true),
     knownLocation: z.boolean().default(false),
+    /** Omitted = keep what's stored (quick toggles and older senders). */
+    completed: z.boolean().optional(),
     quest: z.string().max(120).default(''),
     /** Vantage hexes for every clue (issue #123); omitted = keep what's stored. */
     observeFrom: z.array(HexRefSchema).max(2000).optional(),
@@ -567,6 +569,14 @@ export const ContentSetEnabledCommand = z.object({
   kind: z.literal('content.setEnabled'),
   contentIds: z.array(z.string()).min(1).max(2000),
   enabled: z.boolean(),
+});
+
+/** DM: mark content complete (green checkmark on the pin) or clear it. */
+export const ContentSetCompletedCommand = z.object({
+  ...base,
+  kind: z.literal('content.setCompleted'),
+  contentIds: z.array(z.string()).min(1).max(2000),
+  completed: z.boolean(),
 });
 
 /** DM: bulk-assign a quest tag to content. */
@@ -884,6 +894,7 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   SeatViewAsCommand,
   ContentUpsertCommand,
   ContentSetEnabledCommand,
+  ContentSetCompletedCommand,
   ContentSetQuestCommand,
   ContentMoveCommand,
   ContentAreaCommand,

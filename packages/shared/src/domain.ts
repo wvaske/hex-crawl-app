@@ -953,6 +953,12 @@ export const ContentSchema = z.object({
    * what's true about it.
    */
   knownLocation: z.boolean().default(false),
+  /**
+   * Done with: the pin wears a green checkmark. Purely a marker — clues,
+   * gates and visibility behave exactly as before. Players see the check on
+   * any pin they can already see.
+   */
+  completed: z.boolean().default(false),
   /** Free-form quest tag for grouping (enable/disable a whole quest). */
   quest: z.string().max(120).default(''),
   /** Wiki page title (or full URL) players can read for more information. */
@@ -1028,6 +1034,8 @@ export const ContentPlayerViewSchema = z.object({
   showLabel: z.boolean().default(false),
   scaleVisibility: z.number().int().min(0).max(2).default(1),
   wikiPage: z.string().default(''),
+  /** The DM marked this place complete (green checkmark on the pin). */
+  completed: z.boolean().default(false),
   discoveredClues: z.array(
     z.object({ clueId: z.string(), text: z.string(), at: z.number() }),
   ),

@@ -815,6 +815,9 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       wikiPage: cmd.content.wikiPage ?? '',
       enabled: cmd.content.enabled ?? true,
       knownLocation: cmd.content.knownLocation ?? false,
+      // Omitted MERGES, like the area: the pin popup's quick toggles and the
+      // region manager resend a whole item without knowing about this flag.
+      completed: cmd.content.completed ?? prior?.completed ?? false,
       quest: cmd.content.quest ?? '',
       clues: cmd.content.clues.map((c, i) => ({
         id: c.id ?? nanoid(10),
@@ -871,6 +874,38 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
           deliverDiscoveries(ctx, evaluateKnowledge(ctx.runtime, mapId));
         }
       }
+    }
+  }) as Handler,
+
+  'content.setCompleted': ((
+    cmd: Extract<ClientCommand, { kind: 'content.setCompleted' }>,
+    ctx: Ctx,
+  ) => {
+    requireDm(ctx);
+    const prior: { mapId: string; id: string; completed: boolean }[] = [];
+    for (const id of cmd.contentIds) {
+      for (const rt of ctx.runtime.mapStates.values()) {
+        const c = rt.contents.get(id);
+        if (!c) continue;
+        if (c.completed !== cmd.completed) {
+          prior.push({ mapId: c.mapId, id: c.id, completed: c.completed });
+          ctx.runtime.upsertContent({ ...c, completed: cmd.completed });
+        }
+        break;
+      }
+    }
+    if (prior.length) {
+      ctx.runtime.pushUndo({
+        at: Date.now(),
+        kind: 'content.setCompleted',
+        description: `${cmd.completed ? 'unmark' : 'mark'} ${prior.length} item(s) complete again`,
+        run: (runtime) => {
+          for (const p of prior) {
+            const current = runtime.mapStates.get(p.mapId)?.contents.get(p.id);
+            if (current) runtime.upsertContent({ ...current, completed: p.completed });
+          }
+        },
+      });
     }
   }) as Handler,
 
