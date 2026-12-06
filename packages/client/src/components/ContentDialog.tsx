@@ -50,6 +50,7 @@ export function ContentDialog() {
   const [wikiPage, setWikiPage] = useState(existing?.wikiPage ?? '');
   const [enabled, setEnabled] = useState(existing?.enabled ?? true);
   const [knownLocation, setKnownLocation] = useState(existing?.knownLocation ?? false);
+  const [completed, setCompleted] = useState(existing?.completed ?? false);
   const [quest, setQuest] = useState(existing?.quest ?? '');
   const [area, setArea] = useState<HexCoord[]>(existing?.area ?? []);
   const [observeFrom, setObserveFrom] = useState<HexCoord[]>(existing?.observeFrom ?? []);
@@ -148,6 +149,7 @@ export function ContentDialog() {
         wikiPage: wikiPage.trim(),
         enabled,
         knownLocation,
+        completed,
         quest: quest.trim(),
         observeFrom,
         clues: clues
@@ -206,6 +208,11 @@ export function ContentDialog() {
           />
           Location known to players
           <span className="text-xs text-ink-400">(pin always shown; clues stay gated)</span>
+        </label>
+        <label className="flex items-center gap-2 text-sm text-ink-200 cursor-pointer">
+          <input type="checkbox" checked={completed} onChange={(e) => setCompleted(e.target.checked)} />
+          Complete
+          <span className="text-xs text-ink-400">(green checkmark on the pin)</span>
         </label>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
           <label className="flex items-center gap-2 text-sm text-ink-200 cursor-pointer pb-1.5">

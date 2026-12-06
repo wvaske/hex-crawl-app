@@ -255,6 +255,7 @@ export function contentPlayerView(
     showLabel: content.showLabel,
     scaleVisibility: content.scaleVisibility,
     wikiPage: content.wikiPage,
+    completed: content.completed,
     discoveredClues: mine
       .sort((a, b) => a.at - b.at)
       .map((d) => ({

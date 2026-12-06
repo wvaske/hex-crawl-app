@@ -359,6 +359,7 @@ export function migrate(d: DB): void {
   ensureColumn(d, 'content', 'enabled', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(d, 'content', 'quest', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(d, 'content', 'known_location', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(d, 'content', 'completed', 'INTEGER NOT NULL DEFAULT 0');
   // Campaign clock (issue #57): JSON blob, zod defaults make it migration-free.
   ensureColumn(d, 'campaign', 'time', "TEXT NOT NULL DEFAULT '{}'");
   // Map settings inherited from campaign.settings.mapDefaults (issue #60):

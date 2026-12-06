@@ -80,6 +80,11 @@ export function LocationDialog({ campaignId }: { campaignId: string }) {
               known location
             </span>
           )}
+          {content.completed && (
+            <span className="text-emerald-400" title="Marked complete">
+              ✓ complete
+            </span>
+          )}
           {full?.quest && <span>quest: {full.quest}</span>}
           {content.wikiPage && (
             <a

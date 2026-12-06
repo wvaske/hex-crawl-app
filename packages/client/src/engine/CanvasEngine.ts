@@ -1453,6 +1453,24 @@ export class CanvasEngine {
     pin.addChild(x);
   }
 
+  /**
+   * Completed content: a green check badge. On a pin it sits on the icon's
+   * lower-right shoulder; a region label (no icon) passes its own offset.
+   */
+  private markCompleted(pin: Container, x = PIN_BASE_FONT * 0.5, y = PIN_BASE_FONT * 0.42): void {
+    const r = PIN_BASE_FONT * 0.34;
+    const badge = new Graphics();
+    badge.circle(0, 0, r);
+    badge.fill({ color: 0x1f9d4d });
+    badge.stroke({ width: r * 0.22, color: 0x0b1f12, alpha: 0.95 });
+    badge.moveTo(-r * 0.48, r * 0.02);
+    badge.lineTo(-r * 0.14, r * 0.36);
+    badge.lineTo(r * 0.5, -r * 0.32);
+    badge.stroke({ width: r * 0.3, color: 0xffffff, cap: 'round', join: 'round' });
+    badge.position.set(x, y);
+    pin.addChild(badge);
+  }
+
   /** World-space midpoint of a footprint, for labelling a region across it. */
   private footprintCentroid(cells: HexCoord[]): { x: number; y: number } {
     let x = 0;
@@ -1542,6 +1560,9 @@ export class CanvasEngine {
             'clues' in content && content.clues.some((cl) => discoveredClues.has(cl.id));
           pin.alpha *= known ? 1 : 0.25;
         }
+        if (content.completed) {
+          this.markCompleted(pin, -label.width / 2 - PIN_BASE_FONT * 0.55, 0);
+        }
         if ('enabled' in content && content.enabled === false) this.markDisabled(pin);
         // baseAlpha captured after the dimming above: updatePinScales fades
         // the label further as the viewer zooms inside the region.
@@ -1577,6 +1598,7 @@ export class CanvasEngine {
         const known = 'clues' in content && content.clues.some((cl) => discoveredClues.has(cl.id));
         pin.alpha *= known ? 1 : 0.25;
       }
+      if (content.completed) this.markCompleted(pin);
       if ('enabled' in content && content.enabled === false) this.markDisabled(pin);
       this.pinsC.addChild(pin);
     }
@@ -2856,6 +2878,7 @@ function contentsEqual(
       c.type === o.type &&
       c.title === o.title &&
       c.showLabel === o.showLabel &&
+      c.completed === o.completed &&
       areaKey(c.area) === areaKey(o.area) &&
       ('enabled' in c ? c.enabled : true) === ('enabled' in o ? o.enabled : true) &&
       ('knownLocation' in c ? c.knownLocation : false) ===

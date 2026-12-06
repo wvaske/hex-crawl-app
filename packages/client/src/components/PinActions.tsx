@@ -96,6 +96,22 @@ export function PinActions() {
           >
             {c.knownLocation ? 'Known ✓' : 'Show players'}
           </button>
+          <button
+            className={cx(
+              'px-1.5 py-0.5 rounded text-[0.6875rem] cursor-pointer whitespace-nowrap',
+              c.completed ? 'bg-emerald-500/25 text-emerald-300' : 'text-ink-300 hover:bg-ink-700',
+            )}
+            title={
+              c.completed
+                ? 'Marked complete (green checkmark on the pin) — click to clear'
+                : 'Mark complete: puts a green checkmark on the pin'
+            }
+            onClick={() =>
+              send({ kind: 'content.setCompleted', contentIds: [c.id], completed: !c.completed })
+            }
+          >
+            {c.completed ? 'Done ✓' : 'Complete'}
+          </button>
           <span className="w-px h-4 bg-ink-700" />
           {(['visible', 'explored', 'hidden'] as FogState[]).map((s) => (
             <button
