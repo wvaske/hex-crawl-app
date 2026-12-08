@@ -151,8 +151,16 @@ function parseRoute(raw: unknown): { q: number; r: number }[] {
 
 import { contentCoversHex, journeyMph as journeyMphRule } from '@hexcrawl/shared';
 import type { JournalEntry, MoverSummary } from '@hexcrawl/shared';
-import { JournalEntrySchema, MapNestingSchema, projectContents } from '@hexcrawl/shared';
-import type { Projected } from '@hexcrawl/shared';
+import {
+  JournalEntrySchema,
+  MapNestingSchema,
+  convertHex,
+  crossingAt,
+  hexInsideOutline,
+  projectContents,
+  transformBetween,
+} from '@hexcrawl/shared';
+import type { HexCoord, Projected } from '@hexcrawl/shared';
 import { routeMinutesLeft, travellerMode } from '../engine/travellers.js';
 /** Stored journal column → entries; anything malformed is an empty journal. */
 function parseJournal(raw: unknown): JournalEntry[] {
@@ -593,6 +601,7 @@ export class CampaignRuntime {
       markers: [...rt.markers.values()],
       contents: [...rt.contents.values()],
       projected: this.projectedContents(mapId),
+      incoming: this.incomingRoutes(mapId),
       pendingMoves: [...rt.pendingMoves.values()],
       trails: [...rt.trails.values()],
       trailSigns: [],
@@ -612,6 +621,46 @@ export class CampaignRuntime {
       this.mapStates.get(id)?.contents.values() ??
       [],
     );
+  }
+
+  /**
+   * Routes planned on other maps that run onto `mapId` (nested maps): a
+   * mover's route lives in its own map's hexes, and the tail of it that lies
+   * past that map's outline, on this map's ground, is what this map draws.
+   * Only the tail is examined, so a long route costs its margin stretch.
+   */
+  incomingRoutes(mapId: string): MapState['incoming'] {
+    const here = this.maps.get(mapId);
+    if (!here || here.outline.length < 3) return [];
+    const out: MapState['incoming'] = [];
+    for (const [otherId, rt] of this.mapStates) {
+      const other = this.maps.get(otherId);
+      if (otherId === mapId || !other || other.outline.length < 3) continue;
+      if (!transformBetween(this.maps, otherId, mapId)) continue;
+      for (const token of rt.tokens.values()) {
+        if (token.kind !== 'npc' || token.route.length === 0) continue;
+        const last = token.route[token.route.length - 1]!;
+        if (crossingAt(this.maps, otherId, last)?.mapId !== mapId) continue;
+        let start = token.route.length - 1;
+        while (start > 0 && !hexInsideOutline(other, token.route[start - 1]!)) start--;
+        const cells: HexCoord[] = [];
+        for (const cell of token.route.slice(start)) {
+          const hex = convertHex(this.maps, otherId, mapId, cell);
+          const prev = cells[cells.length - 1];
+          if (hex && !(prev && prev.q === hex.q && prev.r === hex.r)) cells.push(hex);
+        }
+        if (cells.length) {
+          out.push({
+            tokenId: token.id,
+            label: token.label || 'traveller',
+            color: token.color,
+            fromMapName: other.name,
+            cells,
+          });
+        }
+      }
+    }
+    return out;
   }
 
   /** A map's image layers, bottom to top (was `ORDER BY z` in SQL). */
@@ -1620,6 +1669,44 @@ export class CampaignRuntime {
     const rt = this.requireMap(mapId);
     rt.tokens.delete(tokenId);
     this.db.prepare('DELETE FROM token WHERE id = ?').run(tokenId);
+  }
+
+  /**
+   * Carry a token onto another map (a mover crossing a border between nested
+   * maps). The id is kept, so routes, journals and group membership follow.
+   */
+  moveTokenToMap(tokenId: string, toMapId: string, patch: Partial<Token>): Token {
+    const token = this.findToken(tokenId);
+    if (!token) throw new Error('Token not found');
+    const to = this.requireMap(toMapId);
+    if (token.mapId !== toMapId) {
+      this.requireMap(token.mapId).tokens.delete(tokenId);
+      to.tokens.set(tokenId, { ...token, mapId: toMapId });
+      this.db.prepare('UPDATE token SET map_id = ? WHERE id = ?').run(toMapId, tokenId);
+    }
+    // updateToken pins mapId to the stored token's, which is now the new map.
+    return this.updateToken(toMapId, tokenId, patch);
+  }
+
+  /**
+   * Carry a content item onto another map at a new anchor (a mover's
+   * presence following it across a border). Clues and discoveries are kept;
+   * the footprint and vantage hexes were in the old map's grid and are dropped.
+   */
+  moveContentToMap(contentId: string, toMapId: string, q: number, r: number): Content | null {
+    const to = this.requireMap(toMapId);
+    for (const rt of this.mapStates.values()) {
+      const c = rt.contents.get(contentId);
+      if (!c) continue;
+      rt.contents.delete(contentId);
+      const moved: Content = { ...c, mapId: toMapId, q, r, area: [], observeFrom: [] };
+      to.contents.set(contentId, moved);
+      this.db
+        .prepare("UPDATE content SET map_id = ?, q = ?, r = ?, area = '[]', observe_from = '[]' WHERE id = ?")
+        .run(toMapId, q, r, contentId);
+      return moved;
+    }
+    return null;
   }
 
   findToken(tokenId: string): Token | null {

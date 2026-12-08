@@ -16,6 +16,8 @@ import {
   MINUTES_PER_DAY,
   clueInRange,
   compassDirection,
+  convertHex,
+  crossingAt,
   distanceToContent,
   gateOpensPassively,
   hexKey,
@@ -69,6 +71,15 @@ export interface TravellerMove {
   contentBefore: Content | null;
   /** The journal before this tick (observation appends to it). */
   journalBefore: JournalEntry[];
+  /** The tracks trail this tick wrote to (one per map the mover has walked). */
+  trailId: string;
+  /** Waypoints before the tick: a border crossing rewrites them in the new map's hexes. */
+  waypointsBefore: HexCoord[];
+  /**
+   * The mover walked off this map's outline onto a neighbouring map and now
+   * stands there, with the rest of its journey planned on that map.
+   */
+  crossed: { mapId: string; q: number; r: number } | null;
 }
 
 /** A stand-in character whose every passive score is the mover's observation. */
@@ -144,9 +155,29 @@ export interface TravellerTick {
   prunes: TrackPrune[];
 }
 
-/** The id of the tracks trail a mover lays. */
+/** The id of the first tracks trail a mover lays (later maps get their own). */
 export function tracksTrailId(tokenId: string): string {
   return `tracks:${tokenId}`;
+}
+
+/**
+ * A mover's tracks trail on one map, and the id a new one should take. Trail
+ * ids are campaign-wide, so a mover that has crossed a border lays a second
+ * trail on the new map rather than dragging the first one along.
+ */
+function tracksOn(
+  runtime: CampaignRuntime,
+  mapId: string,
+  tokenId: string,
+): { existing: Trail | null; id: string } {
+  const rt = runtime.mapStates.get(mapId);
+  const base = tracksTrailId(tokenId);
+  const existing =
+    rt?.trails.get(base) ??
+    [...(rt?.trails.values() ?? [])].find((t) => t.kind === 'tracks' && t.moverId === tokenId) ??
+    null;
+  if (existing) return { existing, id: existing.id };
+  return { existing: null, id: runtime.findTrail(base) ? `${base}:${mapId}` : base };
 }
 
 export function retinueOf(runtime: CampaignRuntime, token: Token): Retinue | null {
@@ -194,17 +225,20 @@ export function advanceTravellers(
   const banked = travelWindowMinutes(fromMinutes, toMinutes, settings);
   const moves: TravellerMove[] = [];
   if (banked <= 0) return moves;
+  // A mover that crosses onto a map later in this loop must not walk twice.
+  const crossedThisTick = new Set<string>();
   for (const [mapId, rt] of runtime.mapStates) {
     const map = runtime.maps.get(mapId);
     if (!map) continue;
     for (const token of [...rt.tokens.values()]) {
       if (token.kind !== 'npc' || token.route.length === 0) continue;
+      if (crossedThisTick.has(token.id)) continue;
       const perHex = minutesPerHex(map.milesPerHex, travellerSpeed(runtime, token));
       if (!(perHex > 0)) continue;
       const routeBefore = token.route.map((h) => ({ q: h.q, r: h.r }));
       const creditBefore = token.travelCredit;
       const encounterMilesBefore = token.encounterMiles;
-      const existingTrail = rt.trails.get(tracksTrailId(token.id)) ?? null;
+      const { existing: existingTrail, id: trailId } = tracksOn(runtime, mapId, token.id);
       const trailBefore = existingTrail ? structuredClone(existingTrail) : null;
       const contentBefore = token.contentId
         ? structuredClone(rt.contents.get(token.contentId) ?? null)
@@ -226,6 +260,7 @@ export function advanceTravellers(
       let looped = false;
       let miles = token.encounterMiles;
       const encounters: TravellerMove['encounters'] = [];
+      let crossed: TravellerMove['crossed'] = null;
       while (remaining.length) {
         const next = remaining[0]!;
         const cost = perHex * stepCost(rt.edges, cur, next, WALKED);
@@ -239,9 +274,11 @@ export function advanceTravellers(
           const at = stamp(credit);
           if (!seenHexes.has(hexKey(cur.q, cur.r))) {
             seenHexes.add(hexKey(cur.q, cur.r));
-            journal.push({ at, q: cur.q, r: cur.r, kind: 'hex' });
+            journal.push({ at, mapId, q: cur.q, r: cur.r, kind: 'hex' });
           }
-          journal.push(...observeFrom(runtime, mapId, token, cur, at, knownClues));
+          journal.push(
+            ...observeFrom(runtime, mapId, token, cur, at, knownClues).map((j) => ({ ...j, mapId })),
+          );
         }
         // Wandering-encounter cadence by distance: roll on the terrain table
         // of the hex entered every N miles. The mover is not halted — the DM
@@ -261,6 +298,10 @@ export function advanceTravellers(
             });
           }
         }
+        // Off the edge of this map and onto a neighbour's ground (nested
+        // maps): the walk stops here for this tick and carries on over there.
+        crossed = crossingAt(runtime.maps, mapId, cur);
+        if (crossed) break;
         // A patrol: at the end of its route it plans the same waypoints again
         // from where it stands and keeps walking on this very tick.
         if (remaining.length === 0 && token.loop && token.waypoints.length && !looped) {
@@ -271,7 +312,7 @@ export function advanceTravellers(
           }
         }
       }
-      const arrived = remaining.length === 0;
+      const arrived = remaining.length === 0 && !crossed;
       if (stepped === 0 && !arrived) {
         // Nothing crossed yet: just bank the minutes toward the next hex.
         runtime.updateToken(mapId, token.id, { travelCredit: credit });
@@ -293,7 +334,7 @@ export function advanceTravellers(
           ? [...existingTrail.cells, ...laid]
           : [{ q: token.q, r: token.r, at: fromMinutes }, ...laid];
         runtime.upsertTrail({
-          id: tracksTrailId(token.id),
+          id: trailId,
           mapId,
           name: `${token.label || 'A traveller'}'s tracks`,
           glyph: existingTrail?.glyph ?? '👣',
@@ -316,6 +357,28 @@ export function advanceTravellers(
           area: contentBefore.area.map((h) => ({ q: h.q + dq, r: h.r + dr })),
         });
       }
+      // Crossing: the token (and its presence) changes maps at the matching
+      // hex, its waypoints are restated in that map's hexes, and what is
+      // left of the journey is planned there. Banked minutes carry over.
+      if (crossed) {
+        const target = runtime.maps.get(crossed.mapId);
+        const over = (h: HexCoord) => convertHex(runtime.maps, mapId, crossed!.mapId, h);
+        const convert = (hs: HexCoord[]) => hs.map(over).filter((h): h is HexCoord => h !== null);
+        const ahead = token.waypoints.filter((w) => remaining.some((h) => h.q === w.q && h.r === w.r));
+        const goals = ahead.length ? ahead : remaining.slice(-1);
+        const moved = runtime.moveTokenToMap(token.id, crossed.mapId, {
+          q: crossed.q,
+          r: crossed.r,
+          waypoints: convert(token.waypoints),
+          route: [],
+        });
+        const route = target ? planRoute(runtime, target, moved, convert(goals)) : [];
+        runtime.updateToken(crossed.mapId, token.id, { route, travelCredit: route.length ? credit : 0 });
+        if (token.contentId) {
+          runtime.moveContentToMap(token.contentId, crossed.mapId, crossed.q, crossed.r);
+        }
+        crossedThisTick.add(token.id);
+      }
       if (stepped > 0) {
         moves.push({
           tokenId: token.id,
@@ -333,6 +396,9 @@ export function advanceTravellers(
           laidTracks: laid.length > 0,
           contentBefore,
           journalBefore,
+          trailId,
+          waypointsBefore: token.waypoints,
+          crossed,
         });
       }
     }
@@ -380,22 +446,28 @@ export function pruneTracks(runtime: CampaignRuntime, nowMinutes: number): Track
 export function restoreTravellers(runtime: CampaignRuntime, tick: TravellerTick): void {
   for (const m of tick.moves) {
     if (runtime.findToken(m.tokenId)) {
-      runtime.updateToken(m.mapId, m.tokenId, {
+      // moveTokenToMap is a plain update when the mover never left the map.
+      runtime.moveTokenToMap(m.tokenId, m.mapId, {
         q: m.from.q,
         r: m.from.r,
         route: m.routeBefore,
+        waypoints: m.waypointsBefore,
         travelCredit: m.creditBefore,
         encounterMiles: m.encounterMilesBefore,
         journal: m.journalBefore,
       });
     }
     if (m.laidTracks) {
-      const id = tracksTrailId(m.tokenId);
       if (m.trailBefore) runtime.upsertTrail(m.trailBefore);
-      else if (runtime.findTrail(id)) runtime.deleteTrail(m.mapId, id);
+      else if (runtime.findTrail(m.trailId)) runtime.deleteTrail(m.mapId, m.trailId);
     }
-    if (m.contentBefore && runtime.mapStates.get(m.mapId)?.contents.has(m.contentBefore.id)) {
-      runtime.upsertContent(m.contentBefore);
+    if (m.contentBefore) {
+      // Presence that crossed with its mover comes back first; the upsert
+      // then restores its footprint.
+      if (m.crossed) runtime.moveContentToMap(m.contentBefore.id, m.mapId, m.contentBefore.q, m.contentBefore.r);
+      if (runtime.mapStates.get(m.mapId)?.contents.has(m.contentBefore.id)) {
+        runtime.upsertContent(m.contentBefore);
+      }
     }
   }
   for (const p of tick.prunes) {

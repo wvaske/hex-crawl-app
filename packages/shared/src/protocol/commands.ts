@@ -357,6 +357,12 @@ export const TokenRouteCommand = z.object({
   kind: z.literal('token.route'),
   tokenId: z.string(),
   waypoints: z.array(z.object({ q: z.number().int(), r: z.number().int() })).max(50),
+  /**
+   * The map the waypoints were clicked on, when it is not the token's own:
+   * the server converts them through the maps' placements, and the mover
+   * crosses the border on the way.
+   */
+  mapId: z.string().optional(),
   /** Patrol: when the last waypoint is reached, route back through them again. */
   loop: z.boolean().optional(),
 });
