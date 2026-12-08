@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestDb } from './db/index.js';
 import { Store } from './state/store.js';
 import { createApp, seatCookieName } from './http/app.js';
@@ -263,6 +263,38 @@ describe('keeping a character claim across devices', () => {
     await guest.join('Guest');
     await guest.request('/api/account/logout', { method: 'POST' });
     expect(guest.seatId()).not.toBeNull();
+  });
+
+  it('signing out closes the open connections of the seats it leaves', async () => {
+    const b = new Browser();
+    await b.register('Mallory');
+    await b.join('Mallory');
+    const seatId = b.seatId()!;
+    const drop = vi.spyOn(hub, 'dropSeat');
+    await b.request('/api/account/logout', { method: 'POST' });
+    expect(drop).toHaveBeenCalledWith(campaign.runtime, seatId, 'Signed out');
+  });
+
+  it('a password change revokes the seat cookies other browsers hold, not this one', async () => {
+    const laptop = new Browser();
+    await laptop.register('Mallory');
+    await laptop.join('Mallory');
+    const seatId = laptop.seatId()!;
+    const phone = new Browser();
+    await phone.login('Mallory');
+    expect((await phone.info()).body.seat.id).toBe(seatId);
+    const drop = vi.spyOn(hub, 'dropSeat');
+
+    await laptop.request('/api/account/password', {
+      body: { current: 'correct horse', next: 'new password!' },
+    });
+    // The phone's session AND its seat cookie are dead: no way back in.
+    expect(phone.seatId()).toBeNull();
+    expect((await phone.info()).status).toBe(403);
+    expect(drop).toHaveBeenCalledWith(campaign.runtime, seatId, 'Password changed');
+    // The laptop that changed it carries on in the same seat.
+    expect(laptop.seatId()).toBe(seatId);
+    expect((await laptop.info()).body.seat.id).toBe(seatId);
   });
 
   it('lists the campaigns an account is seated in', async () => {

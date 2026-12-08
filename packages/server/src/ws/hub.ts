@@ -98,13 +98,17 @@ export class Hub {
     }
   }
 
-  /** Close every connection belonging to a seat (after the DM removes it). */
-  dropSeat(runtime: CampaignRuntime, seatId: string): void {
+  /**
+   * Close every connection belonging to a seat: after the DM removes it, or
+   * when its login signs out / changes password. A browser that still holds a
+   * valid seat cookie simply reconnects; one that does not stays out.
+   */
+  dropSeat(runtime: CampaignRuntime, seatId: string, reason = 'Seat removed by the DM'): void {
     const room = this.rooms.get(runtime.id);
     if (!room) return;
     for (const conn of [...room]) {
       if (conn.seat.id === seatId) {
-        conn.ws.close(4001, 'Seat removed by the DM');
+        conn.ws.close(4001, reason);
         room.delete(conn);
       }
     }

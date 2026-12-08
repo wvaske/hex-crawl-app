@@ -559,6 +559,12 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   "your campaigns" index misses the campaign until restart.
 - **Sign-out clears the seat cookies of seats the login owns** (otherwise the
   browser stays seated); cookie-only seats are left alone.
+- **Revocation has to reach the seat, not just the session.** A seat cookie
+  and an open WebSocket both outlive `hc_session` and never re-check it. So
+  sign-out also calls `hub.dropSeat` (other signed-in devices reconnect; this
+  browser cannot), and a password change rotates every owned seat's token
+  (`runtime.rotateSeatToken`), re-issues it to the requesting browser only,
+  and drops the connections. Anything new that revokes a login must do both.
 - **Seat sign-in links** (`runtime.issueSeatLink` / `redeemSeatLink`) are
   one-time, 24h, in memory, minted by the DM (`POST …/seats/:seatId/link`) and
   spent by `POST …/seat-link` — a POST so a chat unfurl cannot burn one. A

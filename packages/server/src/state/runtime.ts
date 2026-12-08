@@ -1006,6 +1006,18 @@ export class CampaignRuntime {
   }
 
   /**
+   * Replace a seat's bearer token, so every cookie issued for it stops working
+   * (the caller re-issues one to the browser that should keep the seat).
+   */
+  rotateSeatToken(seatId: string): SeatRecord {
+    const seat = this.seats.get(seatId);
+    if (!seat) throw new Error('Seat not found');
+    seat.token = nanoid(32);
+    this.db.prepare('UPDATE seat SET token = ? WHERE id = ?').run(seat.token, seatId);
+    return seat;
+  }
+
+  /**
    * One-time sign-in links the DM hands out for a seat (in memory: a restart
    * just means the DM copies a fresh one). token -> seat + expiry.
    */

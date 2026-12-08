@@ -144,7 +144,8 @@ export function mountAccountRoutes(app: Hono, deps: AccountDeps): void {
    * Sign out of this browser: the session ends, and so do the seat cookies of
    * seats this account owns — otherwise the browser would stay seated and
    * "sign out" on a shared computer would mean nothing. Cookie-only seats
-   * (never bound to a login) are left alone.
+   * (never bound to a login) are left alone. Other devices signed in to the
+   * same login keep their session and their seat.
    */
   app.post('/api/account/logout', (c) => {
     const token = getCookie(c, SESSION_COOKIE);
@@ -152,8 +153,13 @@ export function mountAccountRoutes(app: Hono, deps: AccountDeps): void {
     if (account) {
       for (const campaignId of store.accounts.campaignIdsFor(account.id)) {
         const runtime = store.getCampaign(campaignId);
-        if (runtime && deps.getSeat(c, runtime)?.accountId === account.id) {
+        const seat = runtime && deps.getSeat(c, runtime);
+        if (runtime && seat?.accountId === account.id) {
           deleteCookie(c, deps.seatCookieName(campaignId), { path: '/' });
+          // Other tabs of this browser hold live sockets that never re-check
+          // the cookie. Close the seat's connections: devices that are still
+          // signed in reconnect on their own, this browser cannot.
+          deps.hub.dropSeat(runtime, seat.id, 'Signed out');
         }
       }
     }
@@ -178,8 +184,21 @@ export function mountAccountRoutes(app: Hono, deps: AccountDeps): void {
       if (err instanceof AccountError) return c.json({ error: err.message }, 400);
       throw err;
     }
-    // A changed password signs every other browser out.
+    // A changed password signs every other browser out — and that has to
+    // include the seat cookies those browsers were handed, or they would stay
+    // at the table. Rotate each owned seat's token, give this browser the new
+    // one where it held the old, and close the seat's open connections.
     store.accounts.endOtherSessions(account.id, getCookie(c, SESSION_COOKIE) ?? null);
+    for (const campaignId of store.accounts.campaignIdsFor(account.id)) {
+      const runtime = store.getCampaign(campaignId);
+      if (!runtime) continue;
+      const held = deps.getSeat(c, runtime);
+      for (const seat of accountSeats(runtime, account.id)) {
+        runtime.rotateSeatToken(seat.id);
+        if (held?.id === seat.id) deps.setSeatCookie(c as never, runtime, seat);
+        deps.hub.dropSeat(runtime, seat.id, 'Password changed');
+      }
+    }
     return c.json({ ok: true });
   });
 
