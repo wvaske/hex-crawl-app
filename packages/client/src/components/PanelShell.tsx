@@ -60,7 +60,7 @@ const PANEL_META: Record<BuiltinPanelId, PanelMeta> = {
     icon: '🐎',
     label: 'Movers',
     title: 'Movers',
-    hint: 'Everything on the move: retinues, armies, bands and beasts, on every map',
+    hint: 'On the move: retinues, armies, bands and beasts, on every map',
   },
   history: {
     icon: '📜',
@@ -83,6 +83,7 @@ const PANEL_META: Record<BuiltinPanelId, PanelMeta> = {
 };
 
 const PLAYER_PANELS: BuiltinPanelId[] = ['information', 'character', 'history'];
+const PLAYER_MOVER_PANELS: BuiltinPanelId[] = ['information', 'character', 'movers', 'history'];
 const DM_PANELS: BuiltinPanelId[] = ['information', 'character', 'movers', 'history', 'build', 'setup'];
 
 interface PluginPanelEntry {
@@ -156,14 +157,17 @@ export function PanelShell({ campaignId }: { campaignId: string }) {
   const mobile = useIsMobile();
   const [sheet, setSheet] = React.useState(SHEET_DEFAULT);
   const pluginPanels = usePluginPanels(role);
+  // Players get a Movers panel once there is a group member they can see.
+  const playerMovers = useSession((s) => (s.state?.movers.length ?? 0) > 0);
   const panels = React.useMemo<PanelId[]>(() => {
-    const builtin: PanelId[] = role === 'dm' ? DM_PANELS : PLAYER_PANELS;
+    const builtin: PanelId[] =
+      role === 'dm' ? DM_PANELS : playerMovers ? PLAYER_MOVER_PANELS : PLAYER_PANELS;
     const ids = pluginPanels.map((p) => p.id);
     // Plugins follow the play panels; the DM's prep panels stay at the end.
     const prep = builtin.indexOf('build');
     const cut = prep === -1 ? builtin.length : prep;
     return [...builtin.slice(0, cut), ...ids, ...builtin.slice(cut)];
-  }, [role, pluginPanels]);
+  }, [role, pluginPanels, playerMovers]);
   const metaFor = (id: PanelId): PanelMeta =>
     pluginPanels.find((p) => p.id === id)?.meta ?? PANEL_META[id as BuiltinPanelId];
   // A player who somehow holds a DM-only panel id (role flipped on rejoin)

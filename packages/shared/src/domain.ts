@@ -292,6 +292,36 @@ export const GROUP_KIND_LABEL: Record<GroupKind, string> = {
   other: 'Other',
 };
 
+/**
+ * How players see a group's members on the map and in their Movers panel:
+ * `always` wherever they stand, `shared` only while a PC stands on the same
+ * hex, `tokens` by each member's own flags (seen through fog, or only where
+ * the party can see). A member hidden by the DM (`playerVisible: false`)
+ * stays hidden whatever the group says.
+ */
+export const GROUP_VISIBILITIES = ['always', 'shared', 'tokens'] as const;
+export const GroupVisibilitySchema = z.enum(GROUP_VISIBILITIES);
+export type GroupVisibility = z.infer<typeof GroupVisibilitySchema>;
+export const GROUP_VISIBILITY_LABEL: Record<GroupVisibility, string> = {
+  always: 'Always',
+  shared: 'Only on a shared hex',
+  tokens: 'Per token (fog rules)',
+};
+
+/**
+ * A player character allowed to command a group's members: plan a route
+ * through waypoints (and patrol it), send them to one destination, change
+ * their pace. Any of the three also lets them halt a journey they could
+ * have given.
+ */
+export const GroupControllerSchema = z.object({
+  characterId: z.string().min(1),
+  route: z.boolean().default(false),
+  send: z.boolean().default(false),
+  pace: z.boolean().default(false),
+});
+export type GroupController = z.infer<typeof GroupControllerSchema>;
+
 export const RetinueSchema = z.object({
   id: z.string().min(1).max(40),
   name: z.string().min(1).max(60),
@@ -309,8 +339,27 @@ export const RetinueSchema = z.object({
   /** Members' default pace; null = normal. */
   pace: TravelPaceSchema.nullable().default(null),
   wikiPage: z.string().max(300).default(''),
+  /** Player visibility; null = by kind (a retinue `always`, anything else `tokens`). */
+  playerVisibility: GroupVisibilitySchema.nullable().default(null),
+  /** Player characters who may command the members, and how. */
+  controllers: z.array(GroupControllerSchema).max(20).default([]),
 });
 export type Retinue = z.infer<typeof RetinueSchema>;
+
+/** A group's effective player visibility (`playerVisibility`, else by kind). */
+export function groupPlayerVisibility(group: Pick<Retinue, 'kind' | 'playerVisibility'>): GroupVisibility {
+  return group.playerVisibility ?? (group.kind === 'retinue' ? 'always' : 'tokens');
+}
+
+/** What a character may do with a group's members; null = nothing. */
+export function groupControlFor(
+  group: Pick<Retinue, 'controllers'> | null | undefined,
+  characterId: string | null | undefined,
+): GroupController | null {
+  if (!group || !characterId) return null;
+  const c = (group.controllers ?? []).find((x) => x.characterId === characterId);
+  return c && (c.route || c.send || c.pace) ? c : null;
+}
 
 export const CampaignSettingsSchema = z.object({
   /** Free text shown on the join screen. */
@@ -727,15 +776,19 @@ export const TokenSchema = z.object({
 });
 export type Token = z.infer<typeof TokenSchema>;
 
-/** Token fields that never reach a player snapshot. */
-export function tokenPlayerView(token: Token): Token {
+/**
+ * Token fields that never reach a player snapshot. A player who commands the
+ * token's group (`orders`) keeps its journey — route, waypoints, loop — so
+ * their map draws where they sent it; the DM's notes and machinery never go.
+ */
+export function tokenPlayerView(token: Token, orders = false): Token {
   return {
     ...token,
     note: '',
-    route: [],
+    route: orders ? token.route : [],
     travelCredit: 0,
-    waypoints: [],
-    loop: false,
+    waypoints: orders ? token.waypoints : [],
+    loop: orders ? token.loop : false,
     encounterEveryMiles: null,
     encounterMiles: 0,
     layTracks: false,
@@ -787,6 +840,8 @@ export const MoverSummarySchema = z.object({
   journalClues: z.number().int(),
   /** Shares a hex with a PC token: a report can be handed over in person. */
   withParty: z.boolean(),
+  /** The party can see its hex right now (fog `visible`). */
+  fogVisible: z.boolean().default(false),
 });
 export type MoverSummary = z.infer<typeof MoverSummarySchema>;
 

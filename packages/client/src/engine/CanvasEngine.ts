@@ -2159,13 +2159,21 @@ export class CanvasEngine {
       }
 
       // Route drafting (retinue markers): each click adds a waypoint to the
-      // journey being planned in the Tokens panel; Done there sends it.
-      if (ui.routeDraft && isDm) {
+      // journey being planned in the Tokens/Movers panel; Done there sends
+      // it. A player only gets a draft for a group they command (the server
+      // checks the orders again). A `send` draft goes out on the first click.
+      if (ui.routeDraft) {
         const draft = ui.routeDraft;
+        if (draft.send) {
+          useUi.getState().set('routeDraft', null);
+          send({ kind: 'token.route', tokenId: draft.tokenId, waypoints: [{ q: hex.q, r: hex.r }] });
+          useSession.getState().pushToast({ kind: 'info', title: 'Sent', text: 'They set out as the clock runs.' });
+          return;
+        }
         const last = draft.waypoints[draft.waypoints.length - 1];
         if (!last || last.q !== hex.q || last.r !== hex.r) {
           useUi.getState().set('routeDraft', {
-            tokenId: draft.tokenId,
+            ...draft,
             waypoints: [...draft.waypoints, { q: hex.q, r: hex.r }],
           });
         }

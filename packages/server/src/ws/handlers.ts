@@ -47,8 +47,10 @@ import {
   roadIndex,
   rollCheck,
   formatCheck,
+  groupControlFor,
+  PACE_LABEL,
 } from '@hexcrawl/shared';
-import type { EdgeDifficulty, FogState, TerrainId } from '@hexcrawl/shared';
+import type { EdgeDifficulty, GroupController, FogState, TerrainId } from '@hexcrawl/shared';
 import type { CampaignRuntime, SeatRecord } from '../state/runtime.js';
 import type { Hub } from './hub.js';
 import { applyAutoReveal } from '../engine/fog.js';
@@ -182,6 +184,29 @@ function recordCellUndo(
 
 function requireDm(ctx: Ctx): void {
   if (ctx.seat.role !== 'dm') throw new Error('Only the DM can do that');
+}
+
+/**
+ * The orders a player's character may give this NPC: its group names the
+ * character as a controller (route / send / pace). A member the DM has
+ * hidden takes no orders from players, whatever the group says.
+ */
+function commanderOf(ctx: Ctx, token: Token): GroupController | null {
+  if (ctx.seat.role === 'dm' || token.kind !== 'npc' || !token.playerVisible) return null;
+  const group = ctx.runtime.campaign.settings.retinues.find((g) => g.id === token.retinueId);
+  return groupControlFor(group, ctx.seat.characterId);
+}
+
+/** A DM-only log line naming the character who gave a mover its orders. */
+function logOrders(ctx: Ctx, token: Token, what: string): void {
+  const who = ctx.seat.characterId ? ctx.runtime.characters.get(ctx.seat.characterId)?.name : null;
+  const entry = ctx.runtime.appendLog(
+    'note',
+    `${who ?? 'A player'} orders ${token.label || 'a mover'}: ${what}`,
+    'dm',
+    { tokenId: token.id, characterId: ctx.seat.characterId },
+  );
+  notifyLog(ctx, entry);
 }
 
 /**
@@ -402,15 +427,25 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
   'token.update': ((cmd: Extract<ClientCommand, { kind: 'token.update' }>, ctx: Ctx) => {
     const token = ctx.runtime.findToken(cmd.tokenId);
     if (!token) throw new Error('Token not found');
+    const commander = commanderOf(ctx, token);
     if (ctx.seat.role !== 'dm') {
       // Splitting the party (issue #124): a player may take their own
-      // character out of the travel group, or rejoin it. Nothing else about a
-      // token is theirs to edit.
+      // character out of the travel group, or rejoin it. A character who
+      // commands an NPC's group may set its pace, and patrol it if they may
+      // route it. Nothing else about a token is theirs to edit.
       const keys = Object.keys(cmd.patch);
       const ownToken =
         token.kind === 'pc' && !!token.characterId && token.characterId === ctx.seat.characterId;
-      if (!ownToken || keys.some((k) => k !== 'partyId')) {
-        throw new Error('You can only change whether your own character travels with the party');
+      const allowed = (k: string) =>
+        (ownToken && k === 'partyId') ||
+        (!!commander?.pace && k === 'pace') ||
+        (!!commander?.route && k === 'loop');
+      if (keys.length === 0 || !keys.every(allowed)) {
+        throw new Error(
+          commander
+            ? 'You can only give this group the orders the DM allows'
+            : 'You can only change whether your own character travels with the party',
+        );
       }
     }
     const patch: Partial<Token> = { ...cmd.patch };
@@ -422,6 +457,12 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       patch.waypoints = [{ q: token.q, r: token.r }, { q: end.q, r: end.r }];
     }
     ctx.runtime.updateToken(token.mapId, cmd.tokenId, patch);
+    if (commander) {
+      if (cmd.patch.pace !== undefined) {
+        logOrders(ctx, token, `pace ${cmd.patch.pace ? PACE_LABEL[cmd.patch.pace].toLowerCase() : 'as the group'}`);
+      }
+      if (cmd.patch.loop !== undefined) logOrders(ctx, token, cmd.patch.loop ? 'patrol the route' : 'stop patrolling');
+    }
   }) as Handler,
 
   'token.move': ((cmd: Extract<ClientCommand, { kind: 'token.move' }>, ctx: Ctx) => {
@@ -558,11 +599,23 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
    * cancel the journey where the token stands.
    */
   'token.route': ((cmd: Extract<ClientCommand, { kind: 'token.route' }>, ctx: Ctx) => {
-    requireDm(ctx);
     const token = ctx.runtime.findToken(cmd.tokenId);
     if (!token) throw new Error('Token not found');
     const map = ctx.runtime.maps.get(token.mapId);
     if (!map) throw new Error('Map not found');
+    // A commander with `route` plans any journey; with `send`, one
+    // destination (no patrol). Either may halt it.
+    const commander = commanderOf(ctx, token);
+    if (ctx.seat.role !== 'dm') {
+      if (!commander) throw new Error('Only the DM can do that');
+      const n = cmd.waypoints.length;
+      const ok =
+        n === 0 || (n === 1 && !cmd.loop)
+          ? commander.route || commander.send
+          : commander.route;
+      if (!ok) throw new Error('You can send them to one place, not plan a route');
+    }
+    const canLoop = ctx.seat.role === 'dm' || !!commander?.route;
     const before = {
       route: token.route,
       travelCredit: token.travelCredit,
@@ -574,8 +627,25 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       route,
       travelCredit: 0,
       waypoints: cmd.waypoints,
-      loop: cmd.waypoints.length ? (cmd.loop ?? token.loop) : false,
+      loop: cmd.waypoints.length && canLoop ? (cmd.loop ?? token.loop) : false,
     });
+    if (commander) {
+      const n = cmd.waypoints.length;
+      const last = cmd.waypoints[n - 1];
+      logOrders(
+        ctx,
+        token,
+        n === 0
+          ? 'halt'
+          : `travel to ${
+              [...ctx.runtime.requireMap(token.mapId).contents.values()].find((c) =>
+                contentCoversHex(c, last!),
+              )?.title ?? `${last!.q},${last!.r}`
+            }` +
+              (n > 1 ? ` via ${n - 1} waypoint${n === 2 ? '' : 's'}` : '') +
+              (cmd.loop ? ' and patrol' : ''),
+      );
+    }
     const label = token.label || 'token';
     const mapId = token.mapId;
     const tokenId = token.id;

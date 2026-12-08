@@ -665,6 +665,7 @@ export class CampaignRuntime {
           journalHexes: t.journal.filter((j) => j.kind === 'hex').length,
           journalClues: t.journal.filter((j) => j.kind === 'clue').length,
           withParty: [...rt.tokens.values()].some((p) => p.kind === 'pc' && p.q === t.q && p.r === t.r),
+          fogVisible: rt.fog.get(hexKey(t.q, t.r)) === 'visible',
         });
       }
     }

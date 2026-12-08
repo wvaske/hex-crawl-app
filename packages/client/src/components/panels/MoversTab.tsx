@@ -1,6 +1,18 @@
 import React, { useState } from 'react';
-import type { Gate, MoverSummary, Retinue } from '@hexcrawl/shared';
-import { GROUP_KIND_LABEL, PACE_LABEL, formatDuration, journeyMph, minutesPerHex, resolveTravelMode } from '@hexcrawl/shared';
+import type { Gate, MoverSummary, Retinue, TravelPace } from '@hexcrawl/shared';
+import {
+  GROUP_KIND_LABEL,
+  GROUP_VISIBILITY_LABEL,
+  PACE_LABEL,
+  TRAVEL_PACES,
+  contentCoversHex,
+  formatDuration,
+  groupControlFor,
+  groupPlayerVisibility,
+  journeyMph,
+  minutesPerHex,
+  resolveTravelMode,
+} from '@hexcrawl/shared';
 import { activeMap, useSession } from '../../stores/session.js';
 import { useUi } from '../../stores/ui.js';
 import { send } from '../../ws.js';
@@ -15,6 +27,11 @@ import { Crest, RouteDraftBar, TravelPicker } from './TokensTab.js';
  * switches the view first.
  */
 export function MoversTab() {
+  const role = useSession((s) => s.role);
+  return role === 'dm' ? <DmMoversTab /> : <PlayerMoversTab />;
+}
+
+function DmMoversTab() {
   const state = useSession((s) => s.state);
   const focusToken = useUi((s) => s.focusToken);
   const draft = useUi((s) => s.routeDraft);
@@ -67,6 +84,19 @@ export function MoversTab() {
             <p className="text-[0.6875rem] text-ink-400 mb-1.5 flex items-center gap-2">
               <Crest retinue={group} size="sm" />
               {[GROUP_KIND_LABEL[group.kind], group.holder, group.faction].filter(Boolean).join(' · ')}
+            </p>
+          )}
+          {group && (
+            <p className="text-[0.6875rem] text-ink-500 mb-1.5" title="Set in Build → Tokens → Retinues & groups">
+              Players see: {GROUP_VISIBILITY_LABEL[groupPlayerVisibility(group)].toLowerCase()}
+              {group.controllers.length > 0 &&
+                ` · commanded by ${group.controllers
+                  .map((c) => {
+                    const name = state.characters.find((ch) => ch.id === c.characterId)?.name ?? '?';
+                    const what = (['route', 'send', 'pace'] as const).filter((k) => c[k]).join('/');
+                    return `${name} (${what})`;
+                  })
+                  .join(', ')}`}
             </p>
           )}
           <div className="space-y-1.5">
@@ -492,6 +522,219 @@ function ReportControls({ mover: m, token }: { mover: MoverSummary; token: impor
           </ul>
         </details>
       )}
+    </div>
+  );
+}
+
+/**
+ * Movers (players): the groups the party can see — retinues by default —
+ * and, for a group the DM lets your character command, its orders: plan a
+ * route, send it to one place, halt it, change its pace.
+ */
+function PlayerMoversTab() {
+  const state = useSession((s) => s.state);
+  const characterId = useSession(
+    (s) => s.viewingAs?.characterId ?? s.state?.seats.find((x) => x.id === s.seatId)?.characterId ?? null,
+  );
+  const focusToken = useUi((s) => s.focusToken);
+  const draft = useUi((s) => s.routeDraft);
+  if (!state) return null;
+  const groups = state.campaign.settings.retinues;
+  const activeMapId = state.campaign.activeMapId;
+  const byGroup: { group: Retinue | null; rows: MoverSummary[] }[] = [
+    ...groups.map((g) => ({ group: g, rows: state.movers.filter((m) => m.retinueId === g.id) })),
+    { group: null, rows: state.movers.filter((m) => !m.retinueId || !groups.some((g) => g.id === m.retinueId)) },
+  ].filter((b) => b.rows.length > 0);
+
+  if (state.movers.length === 0) {
+    return <EmptyNote>No one on the move that you know of.</EmptyNote>;
+  }
+  return (
+    <div>
+      {byGroup.map(({ group, rows }) => {
+        const orders = group ? groupControlFor(group, characterId) : null;
+        return (
+          <Section key={group?.id ?? '__loose'} title={group ? group.name : 'Others'}>
+            {group && (
+              <p className="text-[0.6875rem] text-ink-400 mb-1.5 flex items-center gap-2">
+                <Crest retinue={group} size="sm" />
+                {[GROUP_KIND_LABEL[group.kind], group.holder, group.faction].filter(Boolean).join(' · ')}
+                {orders && <span className="text-brass-300">· yours to command</span>}
+              </p>
+            )}
+            <div className="space-y-1.5">
+              {rows.map((m) => (
+                <PlayerMoverRow
+                  key={m.tokenId}
+                  mover={m}
+                  group={group}
+                  orders={orders}
+                  onActiveMap={m.mapId === activeMapId}
+                  drafting={draft?.tokenId === m.tokenId}
+                  focus={() => {
+                    if (m.mapId !== activeMapId) send({ kind: 'view.map', mapId: m.mapId });
+                    focusToken({ id: m.tokenId, q: m.q, r: m.r });
+                  }}
+                />
+              ))}
+            </div>
+          </Section>
+        );
+      })}
+    </div>
+  );
+}
+
+function PlayerMoverRow({
+  mover: m,
+  group,
+  orders,
+  onActiveMap,
+  drafting,
+  focus,
+}: {
+  mover: MoverSummary;
+  group: Retinue | null;
+  orders: ReturnType<typeof groupControlFor>;
+  onActiveMap: boolean;
+  drafting: boolean;
+  focus: () => void;
+}) {
+  const setUi = useUi((s) => s.set);
+  const state = useSession((s) => s.state);
+  const token = useSession((s) => s.state?.mapState?.tokens.find((t) => t.id === m.tokenId) ?? null);
+  const map = useSession((s) => activeMap(s.state));
+  const draft = useUi((s) => s.routeDraft);
+  const custom = state?.campaign.settings.customTravelModes ?? [];
+  const hoursPerDay = state?.campaign.settings.npcTravelHoursPerDay ?? 8;
+  // Name the hex from what this player knows of the map (never the DM's titles).
+  const where = onActiveMap
+    ? (state?.mapState?.contents.find((c) => contentCoversHex(c, m))?.title ?? null)
+    : null;
+  const days = m.etaMinutes !== null ? m.etaMinutes / (hoursPerDay * 60) : 0;
+  const eta =
+    m.etaMinutes === null ? null : days >= 1 ? `${days.toFixed(1)} days` : formatDuration(m.etaMinutes);
+  const arm = (sendOnly: boolean) => {
+    if (!onActiveMap) send({ kind: 'view.map', mapId: m.mapId });
+    setUi('movingTokenId', null);
+    setUi('routeDraft', { tokenId: m.tokenId, waypoints: [], send: sendOnly });
+    useSession.getState().pushToast({
+      kind: 'info',
+      title: sendOnly ? `Send ${m.label}` : `Route ${m.label}`,
+      text: sendOnly
+        ? 'Click the destination hex on the map. Esc cancels.'
+        : 'Click the map to add waypoints in order, then press Done. Esc cancels.',
+    });
+  };
+  const btn = 'px-2 py-1 mr-1.5 rounded text-sm cursor-pointer text-ink-400';
+
+  return (
+    <div className={cx('bg-ink-850 border rounded-md px-2 py-1.5', drafting ? 'border-brass-500' : 'border-ink-700')}>
+      <div className="flex items-center gap-2">
+        <Crest retinue={{ color: m.color, icon: m.icon, glyph: m.glyph || group?.glyph || '' }} size="sm" />
+        <button
+          className="text-sm text-ink-100 truncate flex-1 text-left cursor-pointer hover:text-brass-300"
+          onClick={focus}
+          title={onActiveMap ? 'Fly the map to it' : `On ${m.mapName}: switch map and fly to it`}
+        >
+          {m.label || '(unnamed)'}
+          <span className="text-ink-400 text-xs ml-1.5">
+            {where ?? `${m.q},${m.r}`}
+            {!onActiveMap && ` · ${m.mapName}`}
+          </span>
+        </button>
+        {m.withParty && (
+          <span className="text-[0.6875rem] text-brass-300" title="Shares a hex with a party member">
+            with you
+          </span>
+        )}
+      </div>
+      <div className="mt-0.5 pl-7 text-[0.6875rem] text-ink-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+        {orders &&
+          (m.routeLeft > 0 ? (
+            <span className="text-brass-300">
+              {m.loop ? '↻ Patrol' : 'En route'} · {m.routeLeft} hex{m.routeLeft === 1 ? '' : 'es'} left
+              {eta ? ` · ≈ ${eta}` : ''}
+            </span>
+          ) : (
+            <span>Holding</span>
+          ))}
+        <span>
+          {resolveTravelMode(m.travelMode, custom).label}, {PACE_LABEL[m.pace]}
+        </span>
+      </div>
+      {orders && !drafting && (
+        <div className="mt-0.5 pl-7 flex flex-wrap items-center gap-x-1 gap-y-0.5">
+          {orders.route && (
+            <button className={cx(btn, 'hover:text-brass-300')} title="Plan a route: click waypoints on the map, then Done" onClick={() => arm(false)}>
+              🛤️<Lbl>Route</Lbl>
+            </button>
+          )}
+          {orders.send && (
+            <button className={cx(btn, 'hover:text-brass-300')} title="Send them somewhere: click the destination hex" onClick={() => arm(true)}>
+              🎯<Lbl>Send</Lbl>
+            </button>
+          )}
+          {(orders.route || orders.send) && m.routeLeft > 0 && (
+            <button
+              className={cx(btn, 'hover:text-ember-500')}
+              title="Stop where they stand"
+              onClick={() => send({ kind: 'token.route', tokenId: m.tokenId, waypoints: [] })}
+            >
+              ⏹<Lbl>Halt</Lbl>
+            </button>
+          )}
+          {orders.route && m.routeLeft > 0 && (
+            <button
+              className={cx(btn, m.loop ? 'text-brass-300' : 'hover:text-brass-300')}
+              title={m.loop ? 'Patrolling: click to stop after this pass' : 'Patrol: route through the waypoints again at the end'}
+              onClick={() => send({ kind: 'token.update', tokenId: m.tokenId, patch: { loop: !m.loop } })}
+            >
+              ↻<Lbl>{m.loop ? 'Looping' : 'Loop'}</Lbl>
+            </button>
+          )}
+          {orders.pace && (
+            <label className="inline-flex items-center gap-1 text-[0.6875rem] text-ink-400" title="Travel pace">
+              <span>Pace</span>
+              <select
+                className="bg-ink-900 border border-ink-600 rounded px-1 py-0 text-[0.6875rem] text-ink-100 cursor-pointer"
+                value={token ? (token.pace ?? '') : m.pace}
+                onChange={(e) =>
+                  send({
+                    kind: 'token.update',
+                    tokenId: m.tokenId,
+                    patch: { pace: (e.target.value || null) as TravelPace | null },
+                  })
+                }
+              >
+                <option value="">Group's ({PACE_LABEL[group?.pace ?? 'normal']})</option>
+                {TRAVEL_PACES.map((p) => (
+                  <option key={p} value={p}>
+                    {PACE_LABEL[p]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {drafting && token && draft && !draft.send && (
+        <RouteDraftBar
+          token={token}
+          waypoints={draft.waypoints}
+          allowLoop={!!orders?.route}
+          perHex={map ? minutesPerHex(map.milesPerHex, journeyMph(resolveTravelMode(m.travelMode, custom), m.pace)) : 0}
+        />
+      )}
+      {drafting && draft?.send && (
+        <div className="mt-1 pl-7 flex items-center gap-2 text-[0.6875rem] text-brass-300">
+          <span className="flex-1">Click the destination hex…</span>
+          <Button size="sm" variant="ghost" onClick={() => setUi('routeDraft', null)}>
+            Cancel
+          </Button>
+        </div>
+      )}
+      {drafting && !token && <div className="mt-1 text-[0.6875rem] text-brass-300">Switching to {m.mapName}…</div>}
     </div>
   );
 }
