@@ -37,6 +37,7 @@ import {
   GridStyleSchema,
   hexDistance,
   INHERITABLE_MAP_FIELDS,
+  placementWouldCycle,
   hexKey,
   hexLine,
   isNight,
@@ -294,6 +295,8 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       ...ctx.runtime.mapDefaultsForNewMap(),
       sortOrder: ctx.runtime.maps.size,
       inheritedFields: [...INHERITABLE_MAP_FIELDS],
+      placement: null,
+      outline: [],
     };
     ctx.runtime.createMap(map);
     if (!ctx.runtime.campaign.activeMapId) ctx.runtime.setActiveMap(map.id);
@@ -313,6 +316,24 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
         ? { ...patch, inheritedFields: map.inheritedFields.filter((f) => !overridden.includes(f)) }
         : patch,
     );
+  }) as Handler,
+
+  'map.nest': ((cmd: Extract<ClientCommand, { kind: 'map.nest' }>, ctx: Ctx) => {
+    requireDm(ctx);
+    const map = ctx.runtime.maps.get(cmd.mapId);
+    if (!map) throw new Error('Map not found');
+    const patch: Partial<MapInfo> = {};
+    if (cmd.placement !== undefined) {
+      if (cmd.placement) {
+        if (!ctx.runtime.maps.has(cmd.placement.parentId)) throw new Error('Parent map not found');
+        if (placementWouldCycle(ctx.runtime.maps, map.id, cmd.placement.parentId)) {
+          throw new Error('A map cannot be nested inside itself or one of its own child maps');
+        }
+      }
+      patch.placement = cmd.placement;
+    }
+    if (cmd.outline !== undefined) patch.outline = cmd.outline.length >= 3 ? cmd.outline : [];
+    ctx.runtime.updateMap(cmd.mapId, patch);
   }) as Handler,
 
   'map.setInherit': ((cmd: Extract<ClientCommand, { kind: 'map.setInherit' }>, ctx: Ctx) => {
