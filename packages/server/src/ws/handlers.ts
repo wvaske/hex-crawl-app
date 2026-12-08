@@ -38,6 +38,7 @@ import {
   hexDistance,
   INHERITABLE_MAP_FIELDS,
   placementWouldCycle,
+  convertHex,
   hexKey,
   hexLine,
   isNight,
@@ -643,16 +644,27 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       waypoints: token.waypoints,
       loop: token.loop,
     };
-    const route = planRoute(ctx.runtime, map, token, cmd.waypoints);
+    // Waypoints clicked on another map (nested maps) are restated in the
+    // token's own map: they land in its margin, and the mover changes maps
+    // when it walks off the outline (`advanceTravellers`).
+    const waypoints =
+      cmd.mapId && cmd.mapId !== token.mapId
+        ? cmd.waypoints.map((w) => {
+            const hex = convertHex(ctx.runtime.maps, cmd.mapId!, token.mapId, w);
+            if (!hex) throw new Error('That map is not connected to the one they are on');
+            return hex;
+          })
+        : cmd.waypoints;
+    const route = planRoute(ctx.runtime, map, token, waypoints);
     ctx.runtime.updateToken(token.mapId, token.id, {
       route,
       travelCredit: 0,
-      waypoints: cmd.waypoints,
+      waypoints,
       loop: cmd.waypoints.length && canLoop ? (cmd.loop ?? token.loop) : false,
     });
     if (commander) {
-      const n = cmd.waypoints.length;
-      const last = cmd.waypoints[n - 1];
+      const n = waypoints.length;
+      const last = waypoints[n - 1];
       logOrders(
         ctx,
         token,
@@ -676,7 +688,9 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       mapId,
       description: route.length ? `cancel ${label}'s planned route` : `restore ${label}'s route`,
       run: (rt) => {
-        if (rt.findToken(tokenId)) rt.updateToken(mapId, tokenId, before);
+        // It may have crossed onto another map since the order was given.
+        const now = rt.findToken(tokenId);
+        if (now) rt.updateToken(now.mapId, tokenId, before);
       },
     });
   }) as Handler,
@@ -698,7 +712,9 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
     const mapId = token.mapId;
     const tokenId = token.id;
     const logBefore = new Set(ctx.runtime.log.map((e) => e.id));
-    let fogDelta: FogDelta = [];
+    // A mover that crossed borders scouted more than one map.
+    const fogDeltas: { mapId: string; delta: FogDelta }[] = [];
+    let scouted = 0;
     const created: NewDiscovery[] = [];
     if (cmd.discard) {
       const entry = ctx.runtime.appendLog('note', `${label}'s report is lost: ${summarizeJournal(journal)}`, 'dm', {
@@ -708,11 +724,19 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       notifyLog(ctx, entry);
     } else {
       const rt = ctx.runtime.requireMap(mapId);
-      const hexes = journal
-        .filter((j) => j.kind === 'hex')
-        .filter((j) => (rt.fog.get(hexKey(j.q, j.r)) ?? 'hidden') === 'hidden')
-        .map((j) => ({ q: j.q, r: j.r }));
-      if (hexes.length) fogDelta = ctx.runtime.setFog(mapId, hexes, 'explored');
+      const byMap = new Map<string, { q: number; r: number }[]>();
+      for (const j of journal) {
+        if (j.kind !== 'hex') continue;
+        const on = j.mapId ?? mapId;
+        const fog = ctx.runtime.mapStates.get(on)?.fog;
+        if (!fog || (fog.get(hexKey(j.q, j.r)) ?? 'hidden') !== 'hidden') continue;
+        byMap.set(on, [...(byMap.get(on) ?? []), { q: j.q, r: j.r }]);
+      }
+      for (const [on, cells] of byMap) {
+        fogDeltas.push({ mapId: on, delta: ctx.runtime.setFog(on, cells, 'explored') });
+        scouted += cells.length;
+      }
+      const hexes = { length: scouted };
       const onMap = [...rt.tokens.values()]
         .filter((t) => t.kind === 'pc' && t.characterId)
         .map((t) => t.characterId!);
@@ -769,7 +793,7 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       description: cmd.discard ? `restore ${label}'s report` : `take back ${label}'s report`,
       run: (rt) => {
         if (rt.findToken(tokenId)) rt.updateToken(mapId, tokenId, { journal });
-        restoreFogDelta(rt, mapId, fogDelta);
+        for (const f of fogDeltas) if (rt.mapStates.has(f.mapId)) restoreFogDelta(rt, f.mapId, f.delta);
         for (const id of createdIds) rt.revokeDiscovery(id);
         rt.deleteLogEntries(newLog);
       },
@@ -1899,7 +1923,9 @@ function runTravellers(ctx: Ctx, beforeMinutes: number, afterMinutes: number): T
       notifyLog(ctx, e);
     }
     const where = hexLocationLabel(ctx.runtime, { mapId: m.mapId, q: m.to.q, r: m.to.r });
-    const text = m.looped
+    const text = m.crossed
+      ? `${m.label} crosses onto the ${ctx.runtime.maps.get(m.crossed.mapId)?.name ?? 'next'} map`
+      : m.looped
       ? `${m.label} completes a circuit and turns back along it, now at ${where}`
       : m.arrived
         ? `${m.label} arrives at ${where}`
@@ -1911,13 +1937,14 @@ function runTravellers(ctx: Ctx, beforeMinutes: number, afterMinutes: number): T
       to: m.to,
       arrived: m.arrived,
       traveller: true,
+      ...(m.crossed ? { crossedTo: m.crossed.mapId } : {}),
     });
     notifyLog(ctx, entry);
   }
   // A mover that came closer (or its presence content, or fresh tracks) can
   // open gates for a party that never moved: re-run both engines for every
   // map something moved on.
-  for (const mapId of new Set(moves.map((m) => m.mapId))) {
+  for (const mapId of new Set(moves.flatMap((m) => (m.crossed ? [m.mapId, m.crossed.mapId] : [m.mapId])))) {
     deliverDiscoveries(ctx, evaluateKnowledge(ctx.runtime, mapId));
     deliverTrailFinds(ctx, evaluateTrails(ctx.runtime, mapId));
   }

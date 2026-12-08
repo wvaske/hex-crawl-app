@@ -155,3 +155,159 @@ export function suggestedPlacementScale(child: MapInfo, parent: MapInfo): number
   if (child.milesPerHex <= 0 || parent.milesPerHex <= 0) return 1;
   return (parent.hexSize / parent.milesPerHex) / (child.hexSize / child.milesPerHex);
 }
+
+/**
+ * Thin a freehand stroke to the points that carry its shape
+ * (Ramer–Douglas–Peucker, iterative): a dragged outline arrives as thousands
+ * of pointer samples and is stored as a few dozen vertices.
+ */
+export function simplifyPath(points: readonly Point[], tolerance: number): Point[] {
+  if (points.length <= 2 || !(tolerance > 0)) return [...points];
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop()!;
+    const pa = points[a]!;
+    const pb = points[b]!;
+    const dx = pb.x - pa.x;
+    const dy = pb.y - pa.y;
+    const len = Math.hypot(dx, dy);
+    let worst = -1;
+    let far = 0;
+    for (let i = a + 1; i < b; i++) {
+      const p = points[i]!;
+      const d =
+        len === 0
+          ? Math.hypot(p.x - pa.x, p.y - pa.y)
+          : Math.abs(dy * (p.x - pa.x) - dx * (p.y - pa.y)) / len;
+      if (d > far) {
+        far = d;
+        worst = i;
+      }
+    }
+    if (worst >= 0 && far > tolerance) {
+      keep[worst] = 1;
+      stack.push([a, worst], [worst, b]);
+    }
+  }
+  return points.filter((_, i) => keep[i] === 1);
+}
+
+/** `simplifyPath`, loosening the tolerance until the result fits in `max` points. */
+export function simplifyPathTo(points: readonly Point[], tolerance: number, max: number): Point[] {
+  let out = simplifyPath(points, tolerance);
+  for (let t = tolerance * 2; out.length > max && t < 1e9; t *= 2) out = simplifyPath(points, t);
+  return out.slice(0, max);
+}
+
+// ---------------------------------------------------------------------------
+// Neighbouring maps: borders and crossings
+// ---------------------------------------------------------------------------
+
+/** The top of a map's tree and the transform up to it; null on a broken chain. */
+function toRoot(
+  maps: ReadonlyMap<string, MapInfo>,
+  mapId: string,
+): { rootId: string; t: MapTransform } | null {
+  let t = IDENTITY_TRANSFORM;
+  let at = mapId;
+  const seen = new Set<string>();
+  for (;;) {
+    if (seen.has(at)) return null;
+    seen.add(at);
+    const map = maps.get(at);
+    if (!map) return null;
+    if (!map.placement || !maps.has(map.placement.parentId)) return { rootId: at, t };
+    t = composeTransforms(map.placement, t);
+    at = map.placement.parentId;
+  }
+}
+
+function invertTransform(t: MapTransform): MapTransform {
+  return { scale: 1 / t.scale, x: -t.x / t.scale, y: -t.y / t.scale };
+}
+
+/**
+ * The transform between ANY two maps of one tree (siblings, cousins, parent
+ * and child either way), through their shared root; null when they are not
+ * connected by placements.
+ */
+export function transformBetween(
+  maps: ReadonlyMap<string, MapInfo>,
+  fromId: string,
+  toId: string,
+): MapTransform | null {
+  if (fromId === toId) return maps.has(fromId) ? IDENTITY_TRANSFORM : null;
+  const a = toRoot(maps, fromId);
+  const b = toRoot(maps, toId);
+  if (!a || !b || a.rootId !== b.rootId) return null;
+  return composeTransforms(invertTransform(b.t), a.t);
+}
+
+/** The hex of `toId` that lies under a hex of `fromId`; null when the maps are not connected. */
+export function convertHex(
+  maps: ReadonlyMap<string, MapInfo>,
+  fromId: string,
+  toId: string,
+  hex: HexCoord,
+): HexCoord | null {
+  const from = maps.get(fromId);
+  const to = maps.get(toId);
+  const t = from && to ? transformBetween(maps, fromId, toId) : null;
+  if (!from || !to || !t) return null;
+  return pixelToHex(mapLayout(to), applyTransform(t, hexToPixel(mapLayout(from), hex)));
+}
+
+/** Another map's outline in the viewed map's world pixels (any map of the same tree). */
+export function outlineOn(
+  maps: ReadonlyMap<string, MapInfo>,
+  otherId: string,
+  viewedId: string,
+): Point[] {
+  const other = maps.get(otherId);
+  const t = other ? transformBetween(maps, otherId, viewedId) : null;
+  if (!other || !t) return [];
+  return other.outline.map((p) => applyTransform(t, p));
+}
+
+/** Is `ancestorId` above `mapId` in the tree? */
+export function isAncestor(
+  maps: ReadonlyMap<string, MapInfo>,
+  ancestorId: string,
+  mapId: string,
+): boolean {
+  return ancestorId !== mapId && transformToAncestor(maps, mapId, ancestorId) !== null;
+}
+
+/**
+ * Where a hex in a map's margin really is. A hex inside the map's own
+ * outline (or on a map with none) belongs to that map: null. A hex outside
+ * it belongs to whichever connected map's outline covers that ground: the
+ * most detailed one wins (fewest miles per hex), so walking off the edge of
+ * the Sword Coast lands on the North map where they meet, and on the
+ * overview only where no regional map covers the ground.
+ */
+export function crossingAt(
+  maps: ReadonlyMap<string, MapInfo>,
+  mapId: string,
+  hex: HexCoord,
+): { mapId: string; q: number; r: number } | null {
+  const map = maps.get(mapId);
+  if (!map || map.outline.length < 3) return null;
+  const here = hexToPixel(mapLayout(map), hex);
+  if (pointInOutline(map.outline, here)) return null;
+  let best: { map: MapInfo; p: Point } | null = null;
+  for (const other of maps.values()) {
+    if (other.id === mapId || other.outline.length < 3) continue;
+    const t = transformBetween(maps, mapId, other.id);
+    if (!t) continue;
+    const p = applyTransform(t, here);
+    if (!pointInOutline(other.outline, p)) continue;
+    if (!best || other.milesPerHex < best.map.milesPerHex) best = { map: other, p };
+  }
+  if (!best) return null;
+  const to = pixelToHex(mapLayout(best.map), best.p);
+  return { mapId: best.map.id, q: to.q, r: to.r };
+}

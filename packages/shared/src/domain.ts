@@ -722,6 +722,8 @@ export type TokenKind = z.infer<typeof TokenKindSchema>;
  */
 export const JournalEntrySchema = z.object({
   at: z.number(),
+  /** The map the hex is on; absent on entries from before movers could change maps. */
+  mapId: z.string().optional(),
   q: z.number().int(),
   r: z.number().int(),
   kind: z.enum(['hex', 'clue']),
@@ -1327,6 +1329,21 @@ export const MapStateSchema = z.object({
         r: z.number().int(),
         mapName: z.string(),
         content: z.union([ContentSchema, ContentPlayerViewSchema]),
+      }),
+    )
+    .default([]),
+  /**
+   * DM only: movers on neighbouring maps whose planned route runs onto this
+   * one, as the stretch they will walk here (in this map's hexes).
+   */
+  incoming: z
+    .array(
+      z.object({
+        tokenId: z.string(),
+        label: z.string(),
+        color: z.string(),
+        fromMapName: z.string(),
+        cells: z.array(HexRefSchema),
       }),
     )
     .default([]),

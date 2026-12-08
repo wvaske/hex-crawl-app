@@ -132,10 +132,17 @@ interface UiStore {
     layers: ImageLayer[];
     outline: { x: number; y: number }[];
   } | null;
+  /** Centre (and select) this hex once the named map is the one on screen. */
+  pendingFocus: { mapId: string; q: number; r: number } | null;
   /** Ask the engine to resize the child being placed about the view centre. */
   placeScaleBy: number | null;
   /** Nested maps: the outline of the viewed map being drawn, point by point. */
-  outlineDraft: { mapId: string; points: { x: number; y: number }[] } | null;
+  outlineDraft: {
+    mapId: string;
+    points: { x: number; y: number }[];
+    /** Points added by each stroke or click, so Undo takes back a whole one. */
+    strokes?: number[];
+  } | null;
   /** Select a token: its hex opens the Information panel and the map flies to it. */
   focusToken(token: { id: string; q: number; r: number }): void;
   /**
@@ -362,6 +369,7 @@ export const useUi = create<UiStore>((set) => ({
   routeDraft: null,
   focusRequest: null,
   placing: null,
+  pendingFocus: null,
   placeScaleBy: null,
   outlineDraft: null,
   routePreview: null,
