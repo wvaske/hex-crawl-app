@@ -731,6 +731,8 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       mapId: m.id,
       image: runtime.imageLayersFor(m.id).find((l) => l.visible)?.path ?? null,
       hexCount: runtime.mapStates.get(m.id)?.hexes.size ?? 0,
+      // For aligning a map over its parent (nested maps).
+      layers: runtime.imageLayersFor(m.id),
     }));
     return c.json({ maps });
   });
