@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { HEX_SCALE_PRESETS, type InheritableMapField, type MapInfo } from '@hexcrawl/shared';
+import {
+  HEX_SCALE_PRESETS,
+  placementWouldCycle,
+  suggestedPlacementScale,
+  type ImageLayer,
+  type InheritableMapField,
+  type MapInfo,
+} from '@hexcrawl/shared';
 import { fetchMapThumbs, type MapThumb } from '../api.js';
 import { useSession } from '../stores/session.js';
 import { useUi } from '../stores/ui.js';
@@ -116,7 +123,12 @@ export function MapManagerDialog({
           <div className="flex-1 min-w-0 overflow-y-auto p-4">
             {showDefaults && <CampaignDefaults />}
             {selected ? (
-              <MapSettingsForm key={selected.id} map={selected} canDelete={maps.length > 1} />
+              <MapSettingsForm
+                key={selected.id}
+                map={selected}
+                canDelete={maps.length > 1}
+                layers={thumbs[selected.id]?.layers ?? []}
+              />
             ) : (
               <EmptyNote>Create a map in the Maps panel to configure it here.</EmptyNote>
             )}
@@ -276,7 +288,123 @@ function Row({
   );
 }
 
-function MapSettingsForm({ map, canDelete }: { map: MapInfo; canDelete: boolean }) {
+/**
+ * Nested maps: which map this one is a detailed part of, and which part of
+ * its rectangle is really the map. Both are set on the canvas (the dialog
+ * closes): alignment by dragging this map over its parent, the outline by
+ * clicking around its edge.
+ */
+function NestingSection({ map, layers }: { map: MapInfo; layers: ImageLayer[] }) {
+  const maps = useSession((s) => s.state?.maps ?? []);
+  const index = new Map(maps.map((m) => [m.id, m]));
+  const parents = maps.filter((m) => !placementWouldCycle(index, map.id, m.id));
+  const children = maps.filter((m) => m.placement?.parentId === map.id);
+  const parent = map.placement ? index.get(map.placement.parentId) : undefined;
+
+  const align = (parentId: string) => {
+    const target = index.get(parentId);
+    if (!target) return;
+    const current = map.placement?.parentId === parentId ? map.placement : null;
+    viewMap(parentId);
+    useUi.getState().set('outlineDraft', null);
+    useUi.getState().set('placing', {
+      childId: map.id,
+      parentId,
+      x: current?.x ?? 0,
+      y: current?.y ?? 0,
+      scale: current?.scale ?? suggestedPlacementScale(map, target),
+      opacity: 0.55,
+      fresh: !current,
+      layers,
+      outline: map.outline,
+    });
+    useUi.getState().set('mapManagerOpen', false);
+  };
+
+  return (
+    <div className="mt-4 pt-3 border-t border-ink-700">
+      <h3 className="text-[0.6875rem] uppercase tracking-wider text-ink-400 font-semibold mb-1">
+        Nesting
+      </h3>
+      <p className="text-[0.6875rem] text-ink-400 mb-2">
+        A map can be a detailed part of a larger one. The larger map then shows this map's
+        always-labelled items itself, as the same items: nothing is copied.
+      </p>
+      <div className="flex items-center gap-2 py-1">
+        <span className="w-40 shrink-0 text-[0.6875rem] uppercase tracking-wider text-ink-400">
+          Part of
+        </span>
+        <Select
+          className="!w-auto"
+          value={map.placement?.parentId ?? ''}
+          onChange={(e) =>
+            e.target.value
+              ? align(e.target.value)
+              : send({ kind: 'map.nest', mapId: map.id, placement: null })
+          }
+          title="Choosing a map opens it with this one laid over it, to drag and size into place"
+        >
+          <option value="">(not nested)</option>
+          {parents.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </Select>
+        {parent && (
+          <Button size="sm" variant="ghost" onClick={() => align(parent.id)}>
+            Realign on {parent.name}
+          </Button>
+        )}
+      </div>
+      <div className="flex items-center gap-2 py-1">
+        <span className="w-40 shrink-0 text-[0.6875rem] uppercase tracking-wider text-ink-400">
+          Outline
+        </span>
+        <span className="text-xs text-ink-300">
+          {map.outline.length >= 3 ? `${map.outline.length} points` : 'whole image'}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          title="Close this dialog and click around the part of the image that is really this map"
+          onClick={() => {
+            viewMap(map.id);
+            useUi.getState().set('placing', null);
+            useUi.getState().set('outlineDraft', { mapId: map.id, points: map.outline });
+            useUi.getState().set('mapManagerOpen', false);
+          }}
+        >
+          {map.outline.length >= 3 ? 'Redraw outline' : 'Draw outline'}
+        </Button>
+        {map.outline.length >= 3 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => send({ kind: 'map.nest', mapId: map.id, outline: [] })}
+          >
+            Remove
+          </Button>
+        )}
+      </div>
+      {children.length > 0 && (
+        <p className="text-xs text-ink-300 mt-1">
+          Contains: {children.map((c) => c.name).join(', ')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function MapSettingsForm({
+  map,
+  canDelete,
+  layers,
+}: {
+  map: MapInfo;
+  canDelete: boolean;
+  layers: ImageLayer[];
+}) {
   const patch = (p: Record<string, unknown>) =>
     send({ kind: 'map.update', mapId: map.id, patch: p });
   const active = useSession((s) => s.state?.partyMapId) === map.id;
@@ -473,6 +601,7 @@ function MapSettingsForm({ map, canDelete }: { map: MapInfo; canDelete: boolean 
           />
         )}
       </Row>
+      <NestingSection map={map} layers={layers} />
     </div>
   );
 }
