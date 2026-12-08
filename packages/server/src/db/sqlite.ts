@@ -48,6 +48,10 @@ class SqliteDb implements DB {
     this.raw.close();
   }
 
+  async backupTo(file: string): Promise<void> {
+    await this.raw.backup(file);
+  }
+
   health(): DbHealth {
     return { driver: 'sqlite', pendingWrites: 0, failedWrites: 0, lastError: null };
   }

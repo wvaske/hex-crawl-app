@@ -579,6 +579,23 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   server keeps serving the old `index.html` → blank page with a module MIME
   error. Restart the server after `pnpm --filter @hexcrawl/client build`.
 
+## Backups: snapshots and the sidecar
+
+- `engine/snapshots.ts` (`Snapshotter`, started in `index.ts`) writes a
+  consistent copy of the SQLite file to `DATA_DIR/snapshots` through the
+  driver's optional `backupTo` (better-sqlite3 online backup; absent on
+  Postgres, which disables the feature). Due-ness comes from the file names on
+  disk, never from uptime. A failure is logged and reported under `snapshot`
+  in `/api/health` but does not fail the healthcheck.
+- Shipping off-host is NOT the app's job: the `hex-crawl-backup` sidecar in
+  `deploy/docker-compose.yml` reads `/data` read-only and writes to one folder
+  of an NFS export. Keep NFS volumes off the app service (an unmountable NFS
+  volume stops a container from starting) and keep the script inline in the
+  compose file (no files bind-mounted from beside it). Rationale and restore
+  steps: `deploy/RUNBOOK.md` §9d.
+- Snapshot files are `hexcrawl-<YYYYMMDDTHHMMSSZ>.db` exactly; pruning and the
+  sidecar's glob both rely on that, and ignore anything else in the folder.
+
 ## Plugins (sidebar extensions)
 
 Campaign-specific features — a house-rule dice pool, letters that get filed on

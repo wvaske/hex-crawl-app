@@ -69,6 +69,14 @@ export const HOST = process.env.HOST ?? '0.0.0.0';
 export const DATA_DIR = process.env.DATA_DIR ?? path.resolve(process.cwd(), '../../data');
 export const DB_PATH = path.join(DATA_DIR, 'hexcrawl.db');
 export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+/**
+ * Scheduled database snapshots (engine/snapshots.ts): consistent copies of the
+ * SQLite file, written next to it so an off-host job can pick them up without
+ * ever touching the live database. `SNAPSHOT_EVERY_HOURS=0` turns them off.
+ */
+export const SNAPSHOT_DIR = process.env.SNAPSHOT_DIR?.trim() || path.join(DATA_DIR, 'snapshots');
+export const SNAPSHOT_EVERY_HOURS = num('SNAPSHOT_EVERY_HOURS', 24);
+export const SNAPSHOT_KEEP = Math.max(1, Math.floor(num('SNAPSHOT_KEEP', 7)));
 
 /**
  * Optional PostgreSQL connection string (issue #73). Unset — the default and

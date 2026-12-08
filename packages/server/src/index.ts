@@ -2,7 +2,15 @@ import { serve } from '@hono/node-server';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import { ClientCommandSchema, seededRng } from '@hexcrawl/shared';
-import { DDB_GAMELOG, HOST, PORT } from './config.js';
+import {
+  DDB_GAMELOG,
+  HOST,
+  PORT,
+  SNAPSHOT_DIR,
+  SNAPSHOT_EVERY_HOURS,
+  SNAPSHOT_KEEP,
+} from './config.js';
+import { Snapshotter } from './engine/snapshots.js';
 import { startConnector } from './engine/ddbGameLog.js';
 import { openDatabase } from './db/index.js';
 import { Store } from './state/store.js';
@@ -19,7 +27,14 @@ const db = await openDatabase();
 const store = await Store.create(db);
 const hub = new Hub();
 const rng = seededRng(Date.now() ^ (Math.random() * 0xffffffff));
-const app = createApp(store, hub, { rng });
+// Scheduled consistent copies of the database, for off-host backups to pick up.
+const snapshots = new Snapshotter(db, {
+  dir: SNAPSHOT_DIR,
+  everyHours: SNAPSHOT_EVERY_HOURS,
+  keep: SNAPSHOT_KEEP,
+});
+snapshots.start();
+const app = createApp(store, hub, { rng, snapshotStatus: () => snapshots.status() });
 
 // D&D Beyond game-log listeners (issue #146) resume for every campaign that
 // left one enabled — the DM's cookie is on disk, the connection is not.
