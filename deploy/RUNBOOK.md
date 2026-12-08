@@ -313,7 +313,9 @@ Why it is shaped this way:
 - **The sidecar cannot damage what it backs up**: campaign data is mounted
   read-only and it has no network. It *can* overwrite or delete its own folder
   on the NAS, so keep NAS-side snapshots of that share for history.
-- Uploads are copied additively (a deleted image stays in the backup).
+- Uploads are copied additively (a deleted image stays in the backup), each
+  under a temporary name that is renamed after a complete copy; a file whose
+  size differs from the source is copied again.
 
 Stack env:
 

@@ -61,9 +61,22 @@ services:
               ok=0
             fi
           done
-          if [ -d /data/uploads ]; then cp -Ru /data/uploads/. /backups/uploads/ || ok=0; fi
+          # Uploads: each file lands under a temporary name and is renamed only
+          # after a complete copy, and a file whose size differs is copied
+          # again — so an interrupted pass can never leave a truncated image
+          # that later passes mistake for a good one.
+          if [ -d /data/uploads ]; then
+            (cd /data/uploads && find . -type f -exec sh -c '
+              rc=0
+              for f; do
+                dst="/backups/uploads/$$f"
+                [ -e "$$dst" ] && [ "$$(stat -c %s "$$dst")" = "$$(stat -c %s "$$f")" ] && continue
+                mkdir -p "$$(dirname "$$dst")" && cp "$$f" "$$dst.partial" && mv "$$dst.partial" "$$dst" || rc=1
+              done
+              exit $$rc' sh {} +) || ok=0
+          fi
           find /backups/db -name 'hexcrawl-*.db.gz' -mtime +"$$KEEP_DAYS" -delete
-          find /backups/db -name '*.partial' -mmin +120 -delete
+          find /backups -name '*.partial' -mmin +120 -delete
           if [ "$$ok" = 1 ]; then date -u +%FT%TZ > /backups/last-run; else echo "$$(date -u +%FT%TZ) backup pass FAILED"; fi
           sleep 3600
         done

@@ -593,8 +593,9 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   volume stops a container from starting) and keep the script inline in the
   compose file (no files bind-mounted from beside it). Rationale and restore
   steps: `deploy/RUNBOOK.md` §9d.
-- Snapshot files are `hexcrawl-<YYYYMMDDTHHMMSSZ>.db` exactly; pruning and the
-  sidecar's glob both rely on that, and ignore anything else in the folder.
+- Snapshot files are `hexcrawl-<YYYYMMDDTHHMMSSZ>.db` exactly; pruning only
+  touches names of that shape. The sidecar ships any `hexcrawl-*.db` in the
+  folder, so do not park other databases there.
 
 ## Plugins (sidebar extensions)
 
