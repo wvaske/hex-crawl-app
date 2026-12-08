@@ -365,7 +365,7 @@ describe('movers: loops, encounter cadence, summaries', () => {
     expect(runtime.requireMap(mapId).tokens.get(tokenId)!.encounterMiles).toBe(0);
   });
 
-  it('summarises every NPC across maps for the DM and nothing for players', () => {
+  it('summarises every NPC across maps for the DM, and only what players may know for them', () => {
     const { mapId, tokenId } = rider();
     dm({ kind: 'map.create', name: 'Far North', orientation: 'flat', hexSize: 48 } as never);
     const north = [...runtime.maps.values()].find((m) => m.name === 'Far North')!;
@@ -381,7 +381,12 @@ describe('movers: loops, encounter cadence, summaries', () => {
     expect(full.movers.find((m) => m.label === 'Sera Dunwick')!.mapName).toBe('Far North');
     const player = runtime.createSeat('player', 'Alice');
     const view = filterStateForViewer(full, { role: 'player', seatId: player.id, characterId: null });
-    expect(view.movers).toEqual([]);
+    // A retinue is player-visible everywhere (group-control.test.ts), but
+    // its journey and the DM's machinery are not theirs to see.
+    const seen = view.movers.find((m) => m.label === 'Dorn Ackley')!;
+    expect(seen.routeLeft).toBe(0);
+    expect(seen.etaMinutes).toBeNull();
+    expect(seen.note).toBe('');
     expect(view.mapState!.tokens.find((t) => t.id === tokenId)!.waypoints).toEqual([]);
   });
 });

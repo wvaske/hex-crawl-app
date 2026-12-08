@@ -855,17 +855,27 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
   app.post('/api/integration/campaigns/:id/retinues', async (c) => {
     const runtime = integrationAuth(c);
     if (!runtime) return c.json({ error: 'Unauthorized' }, 401);
-    const body = z
-      .object({ retinues: z.array(RetinueSchema).max(50) })
-      .safeParse(await c.req.json().catch(() => null));
+    const raw = await c.req.json().catch(() => null);
+    const body = z.object({ retinues: z.array(RetinueSchema).max(50) }).safeParse(raw);
     if (!body.success)
       return c.json({ error: body.error.issues[0]?.message ?? 'Invalid body' }, 400);
     const merged = [...runtime.campaign.settings.retinues];
-    for (const rn of body.data.retinues) {
+    body.data.retinues.forEach((rn, n) => {
       const i = merged.findIndex((x) => x.id === rn.id);
-      if (i >= 0) merged[i] = rn;
-      else merged.push(rn);
-    }
+      if (i < 0) {
+        merged.push(rn);
+        return;
+      }
+      // The seed roster knows nothing of who may see or command a group:
+      // settings the DM made in the app survive a re-seed unless the body
+      // names them.
+      const given = (raw as { retinues: Record<string, unknown>[] }).retinues[n] ?? {};
+      merged[i] = {
+        ...rn,
+        playerVisibility: 'playerVisibility' in given ? rn.playerVisibility : merged[i]!.playerVisibility,
+        controllers: 'controllers' in given ? rn.controllers : merged[i]!.controllers,
+      };
+    });
     if (merged.length > 50) return c.json({ error: 'Too many retinues' }, 400);
     runtime.updateCampaign({ settings: { retinues: merged } });
     hub.scheduleSync(runtime);

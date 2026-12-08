@@ -103,7 +103,12 @@ interface UiStore {
    * DM: an NPC journey being drawn (retinue markers). Each map click appends
    * a waypoint; Done sends `token.route`, Escape drops the draft.
    */
-  routeDraft: { tokenId: string; waypoints: HexCoord[] } | null;
+  /**
+   * A journey being planned for a mover: map clicks add waypoints. With
+   * `send`, the first click is the destination and goes straight out (a
+   * player who may send a group but not route it).
+   */
+  routeDraft: { tokenId: string; waypoints: HexCoord[]; send?: boolean } | null;
   /**
    * Ask the engine to pan and zoom to a hex (a sidebar row was clicked). The
    * engine consumes it and clears it; `nonce` makes repeated clicks on the

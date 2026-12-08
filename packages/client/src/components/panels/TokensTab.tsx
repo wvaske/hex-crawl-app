@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import type { CustomTravelMode, GroupKind, Retinue, Token, TravelPace } from '@hexcrawl/shared';
+import type { CustomTravelMode, GroupController, GroupKind, GroupVisibility, Retinue, Token, TravelPace } from '@hexcrawl/shared';
 import {
   GROUP_KINDS,
   GROUP_KIND_LABEL,
+  GROUP_VISIBILITIES,
+  GROUP_VISIBILITY_LABEL,
+  groupPlayerVisibility,
   PACE_LABEL,
   TRAVEL_PACES,
   formatDuration,
@@ -397,7 +400,17 @@ function RouteButton({ token, drafting }: { token: Token; drafting: boolean }) {
   );
 }
 
-export function RouteDraftBar({ token, waypoints, perHex }: { token: Token; waypoints: { q: number; r: number }[]; perHex: number }) {
+export function RouteDraftBar({
+  token,
+  waypoints,
+  perHex,
+  allowLoop = true,
+}: {
+  token: Token;
+  waypoints: { q: number; r: number }[];
+  perHex: number;
+  allowLoop?: boolean;
+}) {
   const setUi = useUi((s) => s.set);
   const [loop, setLoop] = useState(token.loop);
   // Straight-line estimate; the server routes each leg through explored ground
@@ -425,10 +438,12 @@ export function RouteDraftBar({ token, waypoints, perHex }: { token: Token; wayp
           Undo
         </Button>
       )}
-      <label className="inline-flex items-center gap-1 cursor-pointer" title="Patrol: at the last waypoint, route through them again">
-        <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} />
-        Loop
-      </label>
+      {allowLoop && (
+        <label className="inline-flex items-center gap-1 cursor-pointer" title="Patrol: at the last waypoint, route through them again">
+          <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} />
+          Loop
+        </label>
+      )}
       <Button size="sm" variant="ghost" onClick={() => setUi('routeDraft', null)}>
         Cancel
       </Button>
@@ -437,7 +452,7 @@ export function RouteDraftBar({ token, waypoints, perHex }: { token: Token; wayp
         variant="primary"
         disabled={waypoints.length === 0}
         onClick={() => {
-          send({ kind: 'token.route', tokenId: token.id, waypoints, loop });
+          send({ kind: 'token.route', tokenId: token.id, waypoints, loop: allowLoop && loop });
           setUi('routeDraft', null);
         }}
       >
@@ -571,9 +586,88 @@ function RetinueRow({
           <Field label="Wiki page">
             <Input value={retinue.wikiPage} maxLength={300} onChange={(e) => onChange({ wikiPage: e.target.value })} />
           </Field>
+          <Field label="Players see members" className="col-span-2">
+            <Select
+              value={retinue.playerVisibility ?? ''}
+              onChange={(e) => onChange({ playerVisibility: (e.target.value || null) as GroupVisibility | null })}
+              title="Where players see this group's members on the map and in their Movers panel. A member you hide stays hidden; commanders always see their members."
+            >
+              <option value="">
+                By kind — {GROUP_VISIBILITY_LABEL[groupPlayerVisibility({ kind: retinue.kind, playerVisibility: null })].toLowerCase()}
+              </option>
+              {GROUP_VISIBILITIES.map((v) => (
+                <option key={v} value={v}>
+                  {GROUP_VISIBILITY_LABEL[v]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <ControllersEditor
+            controllers={retinue.controllers}
+            onChange={(controllers) => onChange({ controllers })}
+          />
         </div>
       )}
     </div>
+  );
+}
+
+const ORDER_KEYS = [
+  { key: 'route', label: 'Route', hint: 'Plan a journey through waypoints, and patrol it' },
+  { key: 'send', label: 'Send', hint: 'Send them to one destination' },
+  { key: 'pace', label: 'Pace', hint: 'Change their travel pace' },
+] as const;
+
+/**
+ * Which player characters may command the group's members, and how. A
+ * character with no box ticked is dropped from the list.
+ */
+function ControllersEditor({
+  controllers,
+  onChange,
+}: {
+  controllers: GroupController[];
+  onChange: (controllers: GroupController[]) => void;
+}) {
+  const characters = useSession((s) => s.state?.characters ?? []);
+  const set = (characterId: string, key: (typeof ORDER_KEYS)[number]['key'], on: boolean) => {
+    const prior = controllers.find((c) => c.characterId === characterId) ?? {
+      characterId,
+      route: false,
+      send: false,
+      pace: false,
+    };
+    const next = { ...prior, [key]: on };
+    const rest = controllers.filter((c) => c.characterId !== characterId);
+    onChange(next.route || next.send || next.pace ? [...rest, next] : rest);
+  };
+  return (
+    <Field label="Players who command it" className="col-span-2">
+      {characters.length === 0 ? (
+        <p className="text-[0.6875rem] text-ink-400 italic">No characters in the campaign yet.</p>
+      ) : (
+        <div className="space-y-0.5">
+          {characters.map((ch) => {
+            const c = controllers.find((x) => x.characterId === ch.id);
+            return (
+              <div key={ch.id} className="flex items-center gap-3 text-xs">
+                <span className="flex-1 truncate text-ink-200">{ch.name}</span>
+                {ORDER_KEYS.map((o) => (
+                  <label key={o.key} className="inline-flex items-center gap-1 cursor-pointer text-ink-300" title={o.hint}>
+                    <input
+                      type="checkbox"
+                      checked={!!c?.[o.key]}
+                      onChange={(e) => set(ch.id, o.key, e.target.checked)}
+                    />
+                    {o.label}
+                  </label>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Field>
   );
 }
 
@@ -620,6 +714,8 @@ function RetinueForm({
       travelMode,
       pace,
       wikiPage: name.trim(),
+      playerVisibility: null,
+      controllers: [],
     });
   };
   return (

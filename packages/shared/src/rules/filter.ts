@@ -5,6 +5,8 @@ import type {
   Discovery,
   FogState,
   LogEntry,
+  MoverSummary,
+  Retinue,
   SeatRole,
   Sense,
   Token,
@@ -14,6 +16,8 @@ import {
   clueInRange,
   clueObservableCells,
   distanceToContent,
+  groupControlFor,
+  groupPlayerVisibility,
   isFullContent,
   nearestContentCell,
   tokenPlayerView,
@@ -44,12 +48,32 @@ export function discoveryForPlayer(discovery: Discovery): Discovery {
 export function filterStateForViewer(full: CampaignState, viewer: Viewer): CampaignState {
   if (viewer.role === 'dm') return { ...full, senses: [] };
 
+  // Groups (retinues, armies…): their visibility setting decides where
+  // players see the members, and a character who commands one sees its
+  // members wherever they are, with the journeys they were given.
+  const groups = new Map((full.campaign.settings.retinues ?? []).map((g) => [g.id, g]));
+  const groupOf = (id: string | null): Retinue | null => (id ? (groups.get(id) ?? null) : null);
+  const commands = (id: string | null): boolean =>
+    groupControlFor(groupOf(id), viewer.characterId) !== null;
+  const movers = (full.movers ?? [])
+    .filter((m) =>
+      moverVisibleToPlayers(m, groupOf(m.retinueId), commands(m.retinueId)),
+    )
+    .map((m) => moverPlayerView(m, commands(m.retinueId)));
+  // Only the groups the viewer can see a member of (or commands) are named:
+  // a group the DM has not revealed yet stays unknown.
+  const knownGroups = new Set(movers.map((m) => m.retinueId).filter((id): id is string => !!id));
+  for (const g of groups.values()) if (commands(g.id)) knownGroups.add(g.id);
+
   const mapState = full.mapState;
   const filteredMapState = mapState
     ? (() => {
         const fogByKey = new Map<string, FogState>();
         for (const f of mapState.fog) fogByKey.set(hexKey(f.q, f.r), f.state);
         const fogAt = (q: number, r: number): FogState => fogByKey.get(hexKey(q, r)) ?? 'hidden';
+        const pcHexes = new Set(
+          mapState.tokens.filter((t) => t.kind === 'pc').map((t) => hexKey(t.q, t.r)),
+        );
 
         return {
           imageLayers: mapState.imageLayers.filter((l) => !l.dmOnly && l.visible),
@@ -64,8 +88,14 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
           }),
           fog: mapState.fog.filter((f) => f.state !== 'hidden'),
           tokens: mapState.tokens
-            .filter((t) => tokenVisibleToPlayers(t, fogAt(t.q, t.r)))
-            .map(tokenPlayerView),
+            .filter((t) =>
+              tokenVisibleToPlayers(t, fogAt(t.q, t.r), {
+                group: groupOf(t.retinueId),
+                sharedHex: pcHexes.has(hexKey(t.q, t.r)),
+                controlled: commands(t.retinueId),
+              }),
+            )
+            .map((t) => tokenPlayerView(t, commands(t.retinueId))),
           markers: mapState.markers.filter((m) => !m.dmOnly && fogAt(m.q, m.r) !== 'hidden'),
           contents: mapState.contents
             .filter(isFullContent)
@@ -104,6 +134,7 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
       ...full.campaign,
       settings: {
         ...full.campaign.settings,
+        retinues: [...groups.values()].filter((g) => knownGroups.has(g.id)),
         plugins: Object.fromEntries(
           Object.entries(full.campaign.settings.plugins ?? {}).map(([id, p]) => [
             id,
@@ -125,7 +156,7 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
     senses: computeSenses(full, viewer.characterId),
     // Never: a pending reveal is a clue the DM has not decided to give yet.
     pendingReveals: [],
-    movers: [],
+    movers,
     encounterTables: [],
     log: full.log.filter((e) =>
       logEntryVisibleToPlayer(e, viewer, full.campaign.settings.rollVisibility),
@@ -205,12 +236,75 @@ function computeTrailSigns(full: CampaignState, characterId: string | null): Tra
   return signs;
 }
 
-export function tokenVisibleToPlayers(token: Token, fogAtToken: FogState): boolean {
+export interface NpcSight {
+  /** The token's group, if it belongs to one. */
+  group?: Retinue | null;
+  /** A PC token stands on the same hex. */
+  sharedHex?: boolean;
+  /** The viewer's character commands the token's group. */
+  controlled?: boolean;
+}
+
+export function tokenVisibleToPlayers(
+  token: Token,
+  fogAtToken: FogState,
+  sight: NpcSight = {},
+): boolean {
   if (token.kind === 'pc') return true;
+  // The DM's per-token hide wins over everything (a cell not yet conferred).
   if (!token.playerVisible) return false;
+  // You know where the people you command are.
+  if (sight.controlled) return true;
+  const mode = sight.group ? groupPlayerVisibility(sight.group) : 'tokens';
+  if (mode === 'always') return true;
+  if (mode === 'shared') return !!sight.sharedHex;
   // A retinue member reports its own whereabouts; anything else only exists
   // where the party can currently see.
   return token.visibleThroughFog || fogAtToken === 'visible';
+}
+
+/**
+ * The Movers panel row for a player: the same rule as the map token, on any
+ * map (the summary carries its own shared-hex and fog verdicts).
+ */
+export function moverVisibleToPlayers(
+  m: MoverSummary,
+  group: Retinue | null,
+  controlled: boolean,
+): boolean {
+  return tokenVisibleToPlayers(
+    { kind: 'npc', playerVisible: m.playerVisible, visibleThroughFog: m.visibleThroughFog } as Token,
+    m.fogVisible ? 'visible' : 'hidden',
+    { group, sharedHex: m.withParty, controlled },
+  );
+}
+
+/**
+ * What a player learns about a mover: who and where it is and how it
+ * travels. Its journey (hexes left, ETA, patrol) only for a commander; the
+ * DM's notes, encounter cadence, tracks, presence and journal never. `where`
+ * is a content title, which may name a place the party has not found, so
+ * the client names the hex from its own filtered contents instead.
+ */
+export function moverPlayerView(m: MoverSummary, orders: boolean): MoverSummary {
+  return {
+    ...m,
+    where: null,
+    routeLeft: orders ? m.routeLeft : 0,
+    loop: orders ? m.loop : false,
+    etaMinutes: orders ? m.etaMinutes : null,
+    note: '',
+    playerVisible: true,
+    visibleThroughFog: false,
+    encounterEveryMiles: null,
+    layTracks: false,
+    presence: null,
+    observe: false,
+    observation: 10,
+    journalHexes: 0,
+    journalClues: 0,
+    fogVisible: false,
+  };
 }
 
 /**

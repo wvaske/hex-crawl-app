@@ -511,6 +511,26 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   carries `journalHexes`/`journalClues`/`withParty` so the panel can show a
   pending report and whether the mover is standing with a PC — the DM, not
   the code, decides whether a report can arrive from elsewhere.
+- **Group visibility and player command.** A group (`RetinueSchema`) has
+  `playerVisibility` (`always` | `shared` | `tokens`; null = by kind, so a
+  retinue is `always` and anything else keeps the per-token fog rules) and
+  `controllers` (`{characterId, route, send, pace}`). `tokenVisibleToPlayers`
+  takes the group, whether a PC shares the hex and whether the viewer
+  commands it; a token the DM hid (`playerVisible: false`) stays hidden and
+  takes no orders, and a commander sees their members anywhere, with
+  route/waypoints/loop kept by `tokenPlayerView(t, orders)`. Players now get
+  `movers` too, through `moverVisibleToPlayers` + `moverPlayerView` (journey
+  only for commanders, `where` always null: a content title could name a
+  place they have not found, so the client names the hex from its own
+  contents), and `settings.retinues` is cut to the groups they can see a
+  member of or command. `token.route` accepts a commander: `route` = any
+  waypoints and a patrol, `send` = one destination and never a loop, either
+  may halt; `token.update` accepts `pace` (with `pace`) and `loop` (with
+  `route`) and nothing else. Every order writes a DM-only `note` naming the
+  character. Client: the player Movers panel appears once `movers` is
+  non-empty; `ui.routeDraft.send` makes the next map click the destination.
+  The integration `retinues` upsert keeps `playerVisibility`/`controllers`
+  when the body omits them, so a re-seed does not wipe what the DM set.
 - **Seeding from the wiki:** `scripts/seed-retinues.mjs` + `scripts/retinues.json`
   upsert retinues (`POST /api/integration/.../retinues`) and members
   (`POST .../tokens`, matched by label; `at` / `routeTo` resolve content
