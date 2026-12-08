@@ -16,6 +16,7 @@ import {
 import { activeMap, useSession } from '../../stores/session.js';
 import { useUi } from '../../stores/ui.js';
 import { send } from '../../ws.js';
+import { viewMap } from '../../viewMap.js';
 import { Button, EmptyNote, Section, cx, Lbl } from '../../ui/kit.js';
 import { Crest, RouteDraftBar, TravelPicker } from './TokensTab.js';
 
@@ -110,7 +111,7 @@ function DmMoversTab() {
                 custom={custom}
                 hoursPerDay={hoursPerDay}
                 focus={() => {
-                  if (m.mapId !== activeMapId) send({ kind: 'view.map', mapId: m.mapId });
+                  if (m.mapId !== activeMapId) viewMap(m.mapId);
                   focusToken({ id: m.tokenId, q: m.q, r: m.r });
                 }}
               />
@@ -203,7 +204,7 @@ function MoverRow({
             className="px-2 py-1 mr-1.5 rounded text-sm cursor-pointer text-ink-400 hover:text-brass-300"
             title={`Plan a route for ${m.label}: click waypoints on the map, then Done in Build → Tokens or here.`}
             onClick={() => {
-              if (!onActiveMap) send({ kind: 'view.map', mapId: m.mapId });
+              if (!onActiveMap) viewMap(m.mapId);
               setUi('movingTokenId', null);
               setUi('routeDraft', { tokenId: m.tokenId, waypoints: [] });
               useSession.getState().pushToast({
@@ -572,7 +573,7 @@ function PlayerMoversTab() {
                   onActiveMap={m.mapId === activeMapId}
                   drafting={draft?.tokenId === m.tokenId}
                   focus={() => {
-                    if (m.mapId !== activeMapId) send({ kind: 'view.map', mapId: m.mapId });
+                    if (m.mapId !== activeMapId) viewMap(m.mapId);
                     focusToken({ id: m.tokenId, q: m.q, r: m.r });
                   }}
                 />
@@ -615,7 +616,7 @@ function PlayerMoverRow({
   const eta =
     m.etaMinutes === null ? null : days >= 1 ? `${days.toFixed(1)} days` : formatDuration(m.etaMinutes);
   const arm = (sendOnly: boolean) => {
-    if (!onActiveMap) send({ kind: 'view.map', mapId: m.mapId });
+    if (!onActiveMap) viewMap(m.mapId);
     setUi('movingTokenId', null);
     setUi('routeDraft', { tokenId: m.tokenId, waypoints: [], send: sendOnly });
     useSession.getState().pushToast({

@@ -18,6 +18,7 @@ import type { TravelPace } from '@hexcrawl/shared';
 import { activeMap, useSession } from '../stores/session.js';
 import { UI_SCALES, persistUiDensity, useUi, useVerbose } from '../stores/ui.js';
 import { send } from '../ws.js';
+import { viewMap } from '../viewMap.js';
 import { Button, Input, Select, cx, Lbl } from '../ui/kit.js';
 import { useIsCompact, useIsMobile } from '../ui/responsive.js';
 
@@ -661,24 +662,52 @@ export function TopBar({
   // On a phone the bar has room for the campaign, the clock and "go to me";
   // the map picker moves into the ⋯ menu rather than squeezing the title to
   // two letters. Same element either way — just a different home.
+  const offParty =
+    !!state && !!state.campaign.activeMapId && state.campaign.activeMapId !== state.partyMapId;
   const mapPicker = state && state.maps.length > 0 && (
     <span className="flex items-center gap-0.5 min-w-0">
       <Select
         className="!w-auto max-w-28 md:max-w-44 shrink"
         value={state.campaign.activeMapId ?? ''}
-        onChange={(e) =>
+        onChange={(e) => viewMap(e.target.value)}
+        title={
           role === 'dm'
-            ? send({ kind: 'map.setActive', mapId: e.target.value })
-            : send({ kind: 'view.map', mapId: e.target.value })
+            ? 'The map this tab shows. Other tabs and the players are not moved; ★ is the party map.'
+            : 'The map this tab shows; ★ is the one the party is on.'
         }
-        title={role === 'dm' ? 'Active map (the party default)' : 'Browse another map'}
       >
         {state.maps.map((m) => (
           <option key={m.id} value={m.id}>
+            {m.id === state.partyMapId ? '★ ' : ''}
             {m.name}
           </option>
         ))}
       </Select>
+      {offParty && role === 'dm' && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="!px-1.5 shrink-0"
+          onClick={() => {
+            send({ kind: 'map.setActive', mapId: state.campaign.activeMapId! });
+            viewMap(null);
+          }}
+          title="Make this the party map: every tab that has not picked a map of its own switches to it"
+        >
+          ★<Lbl>Make party map</Lbl>
+        </Button>
+      )}
+      {offParty && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="!px-1.5 shrink-0"
+          onClick={() => viewMap(null)}
+          title="Back to the party map, and follow it when the DM changes it"
+        >
+          ↩<Lbl>Party map</Lbl>
+        </Button>
+      )}
       {role === 'dm' && (
         <Button
           variant="ghost"

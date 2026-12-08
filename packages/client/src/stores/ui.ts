@@ -175,7 +175,7 @@ interface UiStore {
   contentSelection: string[] | null;
   /** Screen position (canvas coords) of the selected hex, for the pin popup. */
   pinPopup: { x: number; y: number; belowY: number; width: number; height: number } | null;
-  /** Player-chosen map for this session (null = follow the DM default). */
+  /** The map this tab pinned (null = follow the party map). Set it through `viewMap`. */
   viewedMapId: string | null;
   /** DM view aid: dim location pins on hexes the party hasn't explored. */
   dimUnexplored: boolean;

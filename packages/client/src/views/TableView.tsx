@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { connectWs, disconnectWs, send } from '../ws.js';
+import { useSearchParams } from 'react-router';
+import { connectWs, disconnectWs, send, setViewedMap } from '../ws.js';
 import { CanvasEngine } from '../engine/CanvasEngine.js';
 import { useSession } from '../stores/session.js';
 import { useUi } from '../stores/ui.js';
@@ -31,10 +32,33 @@ export function TableView({ campaignId }: { campaignId: string }) {
   const regionManagerOpen = useUi((s) => s.regionManagerOpen);
   const travelToTokenId = useUi((s) => s.travelToTokenId);
 
+  // Each tab can pin its own map: `?map=<id>` seeds it, the connection
+  // carries it (so a reconnect lands on the same map), and later picks are
+  // written back to the URL so a reload or a copied link keeps them.
+  const [, setParams] = useSearchParams();
+  const viewedMapId = useUi((s) => s.viewedMapId);
   useEffect(() => {
-    connectWs(campaignId);
+    const initial = new URLSearchParams(window.location.search).get('map');
+    useUi.getState().set('viewedMapId', initial);
+    connectWs(campaignId, initial);
     return () => disconnectWs();
   }, [campaignId]);
+  useEffect(() => {
+    // Read the store, not the closure: on the first run the effect above has
+    // just seeded it and this render's value is still the old one.
+    const pinned = useUi.getState().viewedMapId;
+    setViewedMap(pinned);
+    setParams(
+      (prev) => {
+        if ((prev.get('map') ?? null) === pinned) return prev;
+        const next = new URLSearchParams(prev);
+        if (pinned) next.set('map', pinned);
+        else next.delete('map');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [viewedMapId, setParams]);
 
   // DM tool keyboard shortcuts + hold-space to pan.
   useEffect(() => {

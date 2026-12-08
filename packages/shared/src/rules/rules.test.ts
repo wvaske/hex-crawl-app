@@ -106,6 +106,7 @@ describe('gates', () => {
 
 function fullState(): CampaignState {
   return {
+    partyMapId: 'm1',
     campaign: {
       id: 'c1',
       name: 'Test',
