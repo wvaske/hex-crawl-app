@@ -11,9 +11,12 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let commandCounter = 1;
 let intentionallyClosed = false;
 const queue: string[] = [];
+/** The map this tab pinned (null = follow the party map); sent again on reconnect. */
+let viewedMapId: string | null = null;
 
-export function connectWs(id: string): void {
+export function connectWs(id: string, mapId: string | null = null): void {
   campaignId = id;
+  viewedMapId = mapId;
   intentionallyClosed = false;
   open();
 }
@@ -29,7 +32,8 @@ function open(): void {
   if (!campaignId) return;
   useSession.getState().setStatus('connecting');
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws?campaign=${campaignId}`);
+  const pinned = viewedMapId ? `&map=${encodeURIComponent(viewedMapId)}` : '';
+  const ws = new WebSocket(`${proto}://${location.host}/ws?campaign=${campaignId}${pinned}`);
   socket = ws;
 
   ws.onopen = () => {
@@ -71,9 +75,16 @@ function scheduleReconnect(): void {
 function handleMessage(msg: ServerMessage): void {
   const session = useSession.getState();
   switch (msg.type) {
-    case 'snapshot':
+    case 'snapshot': {
       session.applySnapshot(msg.seatId, msg.role, msg.state, msg.viewingAs ?? null);
+      // A pinned map that no longer exists (deleted, or a stale ?map= link)
+      // falls back to following the party.
+      const pinnedId = useUi.getState().viewedMapId;
+      if (pinnedId && !msg.state.maps.some((m) => m.id === pinnedId)) {
+        useUi.getState().set('viewedMapId', null);
+      }
       break;
+    }
     case 'ack':
       break;
     case 'error':
@@ -166,6 +177,17 @@ function currentCharacterId(): string | null {
 
 if (import.meta.env.DEV) {
   (window as unknown as { __send: typeof send }).__send = (cmd) => send(cmd);
+}
+
+/**
+ * Point this tab's connection at a map (null = follow the party map). The
+ * choice is per connection, so another tab of the same seat is unaffected.
+ * Callers go through `viewMap` in `viewMap.ts`, which also keeps the URL.
+ */
+export function setViewedMap(mapId: string | null): void {
+  if (mapId === viewedMapId) return;
+  viewedMapId = mapId;
+  send({ kind: 'view.map', mapId });
 }
 
 /** Fire a command at the server. Queued while disconnected. */

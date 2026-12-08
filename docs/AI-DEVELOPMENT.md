@@ -80,6 +80,18 @@ player-facing data).
   a seat must go through `effectiveSeat`, or the DM's preview will diverge
   from what the player gets.
 
+- **Viewed map vs party map.** Which map a snapshot embeds is per
+  *connection* (`Conn.viewedMapId`, set by `view.map` or the `&map=` on the
+  WS URL; `null` follows the campaign's active map). `buildFullState`
+  rewrites `campaign.activeMapId` to the viewed map, so on the client
+  `state.campaign.activeMapId` means "the map this tab shows" and
+  `state.partyMapId` is the campaign's real active map. Client code never
+  sends `view.map` itself: call `viewMap(id)` (`client/src/viewMap.ts`),
+  which sets `ui.viewedMapId`; `TableView` mirrors that into the connection
+  and the `?map=` URL parameter, which is what lets two tabs of one seat sit
+  on two maps and survive a reload or reconnect. `map.setActive` is only
+  "make this the party map" and moves every tab that has not pinned one.
+
 ## Adding a feature: the standard shape
 
 1. Schema: add/extend zod types in `shared/src/domain.ts`; new command in

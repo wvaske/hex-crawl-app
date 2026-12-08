@@ -1354,6 +1354,13 @@ export type UndoSummary = z.infer<typeof UndoSummarySchema>;
 
 export const CampaignStateSchema = z.object({
   campaign: CampaignSchema,
+  /**
+   * The campaign's real active map: where a connection that has not chosen
+   * a map of its own is looking. `campaign.activeMapId` in a snapshot is the
+   * map THIS connection views (see `view.map`), so the two differ in a tab
+   * that browsed elsewhere.
+   */
+  partyMapId: z.string().nullable().default(null),
   seats: z.array(SeatPublicSchema),
   characters: z.array(CharacterSchema),
   maps: z.array(MapInfoSchema),

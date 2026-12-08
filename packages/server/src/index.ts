@@ -95,6 +95,11 @@ wss.on(
   (ws: WebSocket, _req: IncomingMessage, ctx: { runtime: ReturnType<Store['getCampaign']>; seat: NonNullable<ReturnType<Store['findSeatByToken']>> }) => {
     const runtime = ctx.runtime!;
     const conn: Conn = { ws, runtime, seat: ctx.seat };
+    // A tab that pinned a map reconnects with it (`&map=`), so its first
+    // snapshot is already the map it was showing. Unknown ids just follow
+    // the active map.
+    const wanted = new URL(_req.url ?? '/', 'http://localhost').searchParams.get('map');
+    if (wanted && runtime.maps.has(wanted)) conn.viewedMapId = wanted;
     hub.add(conn);
 
     ws.on('message', (raw) => {
@@ -117,7 +122,7 @@ wss.on(
       const cmd = result.data;
       // view.map is per-connection state, not campaign state.
       if (cmd.kind === 'view.map') {
-        if (!runtime.maps.has(cmd.mapId)) {
+        if (cmd.mapId !== null && !runtime.maps.has(cmd.mapId)) {
           hub.send(conn, { type: 'error', commandId: cmd.id, message: 'Map not found' });
           return;
         }
