@@ -49,6 +49,9 @@ import {
 } from '@hexcrawl/shared';
 import type { DB } from '../db/driver.js';
 
+/** How long a DM-issued seat sign-in link stays valid. */
+export const SEAT_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
 export interface SeatRecord {
   id: string;
   campaignId: string;
@@ -56,6 +59,8 @@ export interface SeatRecord {
   name: string;
   token: string;
   characterId: string | null;
+  /** The login this seat belongs to; absent/null for a cookie-only seat. */
+  accountId?: string | null;
 }
 
 /** Nested patch shape for campaign settings (mapDefaults merges field-wise). */
@@ -252,6 +257,7 @@ export class CampaignRuntime {
         name: s.name as string,
         token: s.token as string,
         characterId: (s.character_id as string | null) ?? null,
+        accountId: (s.account_id as string | null) ?? null,
       });
     }
     for (const c of d
@@ -566,6 +572,7 @@ export class CampaignRuntime {
       name: s.name,
       characterId: s.characterId,
       online: this.online.has(s.id),
+      hasLogin: Boolean(s.accountId),
     }));
   }
 
@@ -970,7 +977,7 @@ export class CampaignRuntime {
     this.db.prepare('UPDATE campaign SET active_map_id = ? WHERE id = ?').run(mapId, this.id);
   }
 
-  createSeat(role: SeatRole, name: string): SeatRecord {
+  createSeat(role: SeatRole, name: string, accountId: string | null = null): SeatRecord {
     const seat: SeatRecord = {
       id: nanoid(12),
       campaignId: this.id,
@@ -978,12 +985,49 @@ export class CampaignRuntime {
       name,
       token: nanoid(32),
       characterId: null,
+      accountId,
     };
     this.db
-      .prepare('INSERT INTO seat (id, campaign_id, role, name, token, character_id, created_at) VALUES (?,?,?,?,?,?,?)')
-      .run(seat.id, this.id, seat.role, seat.name, seat.token, null, Date.now());
+      .prepare('INSERT INTO seat (id, campaign_id, role, name, token, character_id, created_at, account_id) VALUES (?,?,?,?,?,?,?,?)')
+      .run(seat.id, this.id, seat.role, seat.name, seat.token, null, Date.now(), accountId);
     this.seats.set(seat.id, seat);
     return seat;
+  }
+
+  /**
+   * Bind a seat to a login (or null to forget it). Go through
+   * `Store.linkSeat` so the account's campaign index stays in step.
+   */
+  setSeatAccount(seatId: string, accountId: string | null): void {
+    const seat = this.seats.get(seatId);
+    if (!seat) throw new Error('Seat not found');
+    seat.accountId = accountId;
+    this.db.prepare('UPDATE seat SET account_id = ? WHERE id = ?').run(accountId, seatId);
+  }
+
+  /**
+   * One-time sign-in links the DM hands out for a seat (in memory: a restart
+   * just means the DM copies a fresh one). token -> seat + expiry.
+   */
+  private seatLinks = new Map<string, { seatId: string; expiresAt: number }>();
+
+  issueSeatLink(seatId: string, now = Date.now()): string {
+    if (!this.seats.has(seatId)) throw new Error('Seat not found');
+    for (const [token, link] of this.seatLinks) {
+      if (link.seatId === seatId || link.expiresAt <= now) this.seatLinks.delete(token);
+    }
+    const token = nanoid(32);
+    this.seatLinks.set(token, { seatId, expiresAt: now + SEAT_LINK_TTL_MS });
+    return token;
+  }
+
+  /** Spend a sign-in link: the seat it names, or null if unknown/expired/used. */
+  redeemSeatLink(token: string, now = Date.now()): SeatRecord | null {
+    const link = this.seatLinks.get(token);
+    if (!link) return null;
+    this.seatLinks.delete(token);
+    if (link.expiresAt <= now) return null;
+    return this.seats.get(link.seatId) ?? null;
   }
 
   renameSeat(seatId: string, name: string): void {

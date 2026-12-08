@@ -537,6 +537,42 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   titles on the map; members may override `travelMode`/`pace`). Re-run after
   editing the roster.
 
+## Logins and keeping a seat (first slice of #163)
+
+- **A login owns seats; it is never a role.** Every auth check still resolves
+  to a `SeatRecord` through the `hc_seat_<campaignId>` cookie (HTTP `getSeat`,
+  the WS upgrade in `index.ts`, plugins, uploads). `seat.account_id` names the
+  login a seat belongs to, and `resolveSeat` in `http/accounts.ts` is the one
+  place the two meet: signed in + the account owns a seat here → that seat's
+  cookie is set (new device, cleared cookies); signed in + an unowned cookie
+  seat + no seat of the account's → the seat is bound. It runs in
+  `GET /api/campaigns/:id` (the gate fetch) and `POST …/join`. A new entry
+  point that should honour logins calls `resolveSeat`; nothing downstream
+  needs to know accounts exist.
+- **`Accounts` (`state/accounts.ts`) is a cache like `CampaignRuntime`**:
+  `account` + `account_session` rows and the account→campaign index are read
+  once (`Store` constructor on SQLite, `Store.create` inside `withReadCache`
+  on Postgres) and only written afterwards. Passwords are scrypt; session
+  cookies (`hc_session`) are stored as SHA-256 hashes. `campaignIdsFor` is a
+  hint — seats get deleted — so confirm against `runtime.seats`.
+- **Bind through `Store.linkSeat`**, not `runtime.setSeatAccount`, or the
+  "your campaigns" index misses the campaign until restart.
+- **Sign-out clears the seat cookies of seats the login owns** (otherwise the
+  browser stays seated); cookie-only seats are left alone.
+- **Seat sign-in links** (`runtime.issueSeatLink` / `redeemSeatLink`) are
+  one-time, 24h, in memory, minted by the DM (`POST …/seats/:seatId/link`) and
+  spent by `POST …/seat-link` — a POST so a chat unfurl cannot burn one. A
+  signed-in redeemer's login takes the seat over (forgotten-password path); a
+  signed-out one leaves ownership alone. The client memoizes redemption per
+  token because StrictMode runs the gate effect twice.
+- `SeatPublic.hasLogin` is on the snapshot for everyone (the roster's 🔑);
+  usernames and account ids are not, and `account_id` is stripped from exports.
+- Not built: password reset without the DM (needs email), DM-side "forget
+  this seat's login", merging a stray seat into the account's seat.
+- Running the built client under `tsx watch`: rebuild the client and the
+  server keeps serving the old `index.html` → blank page with a module MIME
+  error. Restart the server after `pnpm --filter @hexcrawl/client build`.
+
 ## Plugins (sidebar extensions)
 
 Campaign-specific features — a house-rule dice pool, letters that get filed on

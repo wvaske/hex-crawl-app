@@ -1,9 +1,22 @@
+/** An optional login: it lets a player get back to their seat from any device. */
+export interface Account {
+  username: string;
+}
+
 export interface CampaignInfo {
   campaignId: string;
   name: string;
   description: string;
   keyRole: 'dm' | 'player' | null;
-  seat: { id: string; role: 'dm' | 'player'; name: string; characterId: string | null } | null;
+  /** The login this browser is signed in with, if any. */
+  account: Account | null;
+  seat: {
+    id: string;
+    role: 'dm' | 'player';
+    name: string;
+    characterId: string | null;
+    hasLogin: boolean;
+  } | null;
   characters: {
     id: string;
     name: string;
@@ -121,4 +134,74 @@ export async function uploadMapImage(
     body: form,
   });
   await jsonOrThrow(res);
+}
+
+// -- optional logins ---------------------------------------------------------
+
+export async function fetchAccount(): Promise<Account | null> {
+  const res = await fetch('/api/account');
+  if (!res.ok) return null;
+  return ((await res.json()) as { account: Account | null }).account;
+}
+
+async function postJson<T>(url: string, body?: unknown): Promise<T> {
+  return jsonOrThrow<T>(
+    await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+
+export async function signIn(username: string, password: string): Promise<Account> {
+  return (await postJson<{ account: Account }>('/api/account/login', { username, password }))
+    .account;
+}
+
+export async function signUp(username: string, password: string): Promise<Account> {
+  return (await postJson<{ account: Account }>('/api/account/register', { username, password }))
+    .account;
+}
+
+/** Ends the session and un-seats this browser from the seats the login owns. */
+export async function signOut(): Promise<void> {
+  await postJson('/api/account/logout');
+}
+
+export interface MyCampaign {
+  campaignId: string;
+  name: string;
+  role: 'dm' | 'player';
+  seatName: string;
+  characterName: string | null;
+}
+
+export async function fetchMyCampaigns(): Promise<MyCampaign[]> {
+  const res = await fetch('/api/account/campaigns');
+  if (!res.ok) return [];
+  return ((await res.json()) as { campaigns: MyCampaign[] }).campaigns;
+}
+
+/** DM: mint a one-time sign-in link token for a seat. */
+export async function createSeatLink(campaignId: string, seatId: string): Promise<string> {
+  return (await postJson<{ token: string }>(`/api/campaigns/${campaignId}/seats/${seatId}/link`))
+    .token;
+}
+
+const seatLinkRedemptions = new Map<string, Promise<void>>();
+
+/**
+ * Spend a seat sign-in link. Memoized per token: the link works once, and
+ * React's StrictMode runs the gate's effect twice in development.
+ */
+export function redeemSeatLink(campaignId: string, token: string): Promise<void> {
+  let pending = seatLinkRedemptions.get(token);
+  if (!pending) {
+    pending = postJson<unknown>(`/api/campaigns/${campaignId}/seat-link`, { token }).then(
+      () => undefined,
+    );
+    seatLinkRedemptions.set(token, pending);
+  }
+  return pending;
 }

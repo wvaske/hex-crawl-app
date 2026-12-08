@@ -310,6 +310,22 @@ export function migrate(d: DB): void {
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (campaign_id, plugin_id, key)
     );
+
+    CREATE TABLE IF NOT EXISTS account (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      username_key TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS account_session (
+      token_hash TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS account_session_account ON account_session(account_id);
   `,
   );
   // Additive migrations for columns introduced after first release.
@@ -387,6 +403,8 @@ export function migrate(d: DB): void {
   // and the arithmetic behind a search roll's total.
   ensureColumn(d, 'character', 'proficiencies', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(d, 'search_attempt', 'detail', 'TEXT');
+  // Optional login: the account a seat belongs to (null = cookie-only seat).
+  ensureColumn(d, 'seat', 'account_id', 'TEXT');
 }
 
 /**

@@ -128,6 +128,8 @@ export const RATE_LIMIT_CREATE = num('RATE_LIMIT_CREATE', 3);
 export const RATE_LIMIT_IMPORT = num('RATE_LIMIT_IMPORT', 3);
 export const RATE_LIMIT_JOIN = num('RATE_LIMIT_JOIN', 10);
 export const RATE_LIMIT_EXPORT = num('RATE_LIMIT_EXPORT', 10);
+/** Sign-in / sign-up attempts (password guesses) per IP per window. */
+export const RATE_LIMIT_AUTH = num('RATE_LIMIT_AUTH', 10);
 
 /**
  * D&D Beyond game-log import (issue #146). Off by default: the feed is

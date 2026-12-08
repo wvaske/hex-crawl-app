@@ -95,7 +95,7 @@ function collectExport(db: DB, campaignId: string): Omit<CampaignExport, 'images
 
   const seats = (
     db.prepare('SELECT * FROM seat WHERE campaign_id = ?').all(campaignId) as Row[]
-  ).map(({ token: _token, ...rest }) => rest);
+  ).map(({ token: _token, account_id: _account, ...rest }) => rest);
   const characters = db
     .prepare('SELECT * FROM character WHERE campaign_id = ?')
     .all(campaignId) as Row[];

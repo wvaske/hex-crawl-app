@@ -26,6 +26,7 @@ import { LogTab } from './panels/LogTab.js';
 import { JournalTab } from './panels/JournalTab.js';
 import { SensesTab } from './panels/SensesTab.js';
 import { SettingsTab } from './panels/SettingsTab.js';
+import { AccountCard } from './AccountCard.js';
 
 /**
  * The right-hand shell (issue #61). A permanent icon rail on the screen edge
@@ -284,7 +285,7 @@ export function PanelShell({ campaignId }: { campaignId: string }) {
   const bodyFor = (id: PanelId) => (
     <div className="flex-1 min-h-0 flex flex-col">
       {id === 'information' && <InformationPanel />}
-      {id === 'character' && <CharacterPanel />}
+      {id === 'character' && <CharacterPanel campaignId={campaignId} />}
       {id === 'movers' && (
         <PanelBody>
           <MoversTab />
@@ -506,7 +507,7 @@ function InformationPanel() {
  * Character leads with the one thing a player wants from it — their own sheet
  * — and keeps the full party roster (claim, roll, edit, send token) below.
  */
-function CharacterPanel() {
+function CharacterPanel({ campaignId }: { campaignId: string }) {
   const state = useSession((s) => s.state);
   const seatId = useSession((s) => s.seatId);
   const role = useSession((s) => s.role);
@@ -533,7 +534,10 @@ function CharacterPanel() {
           </p>
         )
       )}
+      {/* The nudge leads (a long roster would bury it); the signed-in line trails. */}
+      <AccountCard campaignId={campaignId} show="signedOut" />
       <CharactersTab />
+      <AccountCard campaignId={campaignId} show="signedIn" />
       {sheetOpen && mine && (
         <CharacterDialog character={mine} onClose={() => setSheetOpen(false)} />
       )}

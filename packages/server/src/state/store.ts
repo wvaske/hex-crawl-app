@@ -6,6 +6,7 @@ import {
 } from '@hexcrawl/shared';
 import type { DB } from '../db/driver.js';
 import { CampaignRuntime, type SeatRecord } from './runtime.js';
+import { Accounts } from './accounts.js';
 
 /** The columns `CampaignRuntime` needs from the campaign row. */
 interface CampaignRow {
@@ -31,7 +32,14 @@ interface CampaignRow {
 export class Store {
   private runtimes = new Map<string, CampaignRuntime>();
 
-  constructor(readonly db: DB) {}
+  /** Optional logins (see state/accounts.ts). Loaded once, like campaigns. */
+  readonly accounts: Accounts;
+
+  constructor(readonly db: DB) {
+    this.accounts = new Accounts(db);
+    // A synchronous driver can load now; an async one is warmed in `create`.
+    if (!db.withReadCache) this.accounts.apply(this.accounts.read());
+  }
 
   /**
    * Open a store over `db`, warming the cache when the driver cannot serve
@@ -40,7 +48,11 @@ export class Store {
    */
   static async create(db: DB): Promise<Store> {
     const store = new Store(db);
-    if (db.withReadCache) await store.loadAll();
+    if (db.withReadCache) {
+      await store.loadAll();
+      const withReadCache = db.withReadCache.bind(db);
+      store.accounts.apply(await withReadCache((prime) => prime(() => store.accounts.read())));
+    }
     return store;
   }
 
@@ -156,6 +168,12 @@ export class Store {
     });
     runtime.setActiveMap(mapId);
     return { runtime, dmSeat };
+  }
+
+  /** Bind `seat` to a login (null forgets it), keeping the account index in step. */
+  linkSeat(runtime: CampaignRuntime, seat: SeatRecord, accountId: string | null): void {
+    runtime.setSeatAccount(seat.id, accountId);
+    if (accountId) this.accounts.noteCampaign(accountId, runtime.id);
   }
 
   /** Resolve a seat by its bearer token. */
