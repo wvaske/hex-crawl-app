@@ -67,6 +67,7 @@ import {
 import type { Store } from '../state/store.js';
 import type { CampaignRuntime, SeatRecord } from '../state/runtime.js';
 import type { Hub } from '../ws/hub.js';
+import type { SnapshotStatus } from '../engine/snapshots.js';
 import {
   accountSeats,
   mountAccountRoutes,
@@ -109,6 +110,8 @@ export interface SecurityOptions {
   now?: () => number;
   /** Dice source handed to plugin actions. Production passes the server's RNG. */
   rng?: Rng;
+  /** Reported under `snapshot` in /api/health (engine/snapshots.ts). */
+  snapshotStatus?: () => SnapshotStatus;
 }
 
 type RateLimitName = 'create' | 'import' | 'join' | 'export' | 'auth';
@@ -1174,7 +1177,15 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
    * write is durable before `run` returns. The status stays 200 either way, so
    * the container healthcheck keeps its meaning.
    */
-  app.get('/api/health', (c) => c.json({ ok: true, db: store.db.health() }));
+  app.get('/api/health', (c) =>
+    c.json({
+      ok: true,
+      db: store.db.health(),
+      // Snapshot trouble is reported, not turned into a failing healthcheck:
+      // restarting a container that cannot write a backup fixes nothing.
+      ...(security.snapshotStatus ? { snapshot: security.snapshotStatus() } : {}),
+    }),
+  );
 
   // Unmatched API paths must 404 as JSON. Without this the SPA fallback below
   // answers any unknown GET with index.html — a typo'd or wrong-method API call

@@ -280,6 +280,60 @@ production — otherwise the restored copy sticks around (unreachable without it
 link, but still on the volume; `DELETE FROM campaign WHERE id = '<id>'` in
 `hexcrawl.db` clears it, with the container stopped).
 
+### 9d. Scheduled snapshots, shipped to NFS by a sidecar
+
+The automatic layer, and the one that needs no keys or cron on the host.
+
+**The app** writes a consistent copy of the SQLite database to
+`DATA_DIR/snapshots/hexcrawl-<UTC stamp>.db` every `SNAPSHOT_EVERY_HOURS`
+(default 24; `0` turns it off) and keeps the newest `SNAPSHOT_KEEP` (default
+7). It uses SQLite's online backup, so the table keeps running. "Due" is read
+from the files on disk, so restarts and redeploys neither skip nor repeat one.
+`/api/health` reports it under `snapshot` (`lastAt`, `lastFile`, `lastError`).
+Postgres instances get no snapshots — use `pg_dump`.
+
+**The `hex-crawl-backup` sidecar** in `deploy/docker-compose.yml` ships those
+snapshots (gzipped, `db/`) and the uploaded images (`uploads/`) to an NFS
+folder once an hour, prunes shipped snapshots older than
+`HEXCRAWL_BACKUP_KEEP_DAYS` (default 30), and stamps `last-run` after each
+clean pass (its healthcheck goes unhealthy when that is over three hours old).
+
+Why it is shaped this way:
+
+- **The NFS volume is only on the sidecar.** Docker refuses to start a
+  container whose NFS volume cannot mount; on the app that would make the game
+  depend on the NAS. The app container has no NFS access at all.
+- **The volume is one folder of the export, not the export.** Set
+  `HEXCRAWL_BACKUP_NFS_PATH` to `<export path>/hex-crawl`: the container then
+  cannot see any other backup on that share. NAS-side NFS access is by client
+  address with every write squashed to one user, so there is no per-user
+  boundary to lean on — the boundary is what gets mounted. Root on the Docker
+  host can still mount the whole export; the export's allow-list should name
+  the host, never the container's own address.
+- **The sidecar cannot damage what it backs up**: campaign data is mounted
+  read-only and it has no network. It *can* overwrite or delete its own folder
+  on the NAS, so keep NAS-side snapshots of that share for history.
+- Uploads are copied additively (a deleted image stays in the backup), each
+  under a temporary name that is renamed after a complete copy; a file whose
+  size differs from the source is copied again.
+
+Stack env:
+
+| Variable | Meaning |
+| --- | --- |
+| `HEXCRAWL_BACKUP_NFS_SERVER` | NAS address |
+| `HEXCRAWL_BACKUP_NFS_PATH` | export path **plus the service folder**, e.g. `/volume/…/backups/.data/hex-crawl` (create the folder first) |
+| `HEXCRAWL_BACKUP_KEEP_DAYS` | days of shipped snapshots to keep on the NAS (default 30) |
+
+Check it: `docker logs hex-crawl-backup` (one "shipped …" line per snapshot),
+`docker inspect -f '{{.State.Health.Status}}' hex-crawl-backup`, and the
+`last-run` file on the share.
+
+**Restore** a shipped snapshot: stop the app, `gunzip` the file over
+`/data/hexcrawl.db` (remove any `hexcrawl.db-wal` / `-shm` beside it), copy
+`uploads/` back if the volume was lost, start the app. Ids and invite keys are
+unchanged — this is the whole instance as of that snapshot.
+
 ---
 
 ## 10. Security

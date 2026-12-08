@@ -30,9 +30,79 @@ services:
       timeout: 5s
       retries: 3
 
+  # Off-host backups (RUNBOOK §9d). The app writes consistent database
+  # snapshots to /data/snapshots; this sidecar ships them, and the uploads, to
+  # an NFS folder. The NFS volume is on the sidecar ONLY: Docker will not start
+  # a container whose NFS volume cannot mount, and the game must not depend on
+  # the NAS being up. It sees the campaign data read-only and has no network.
+  # Delete this service and the hexcrawl_backups volume if you have nowhere to
+  # send backups.
+  hex-crawl-backup:
+    image: ${HEXCRAWL_IMAGE:-hex-crawl:latest}
+    container_name: hex-crawl-backup
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    environment:
+      KEEP_DAYS: "${HEXCRAWL_BACKUP_KEEP_DAYS:-30}"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+          ok=1
+          mkdir -p /backups/db /backups/uploads || ok=0
+          for f in /data/snapshots/hexcrawl-*.db; do
+            [ -e "$$f" ] || continue
+            d="/backups/db/$$(basename "$$f").gz"
+            [ -e "$$d" ] && continue
+            if gzip -c "$$f" > "$$d.partial" && mv "$$d.partial" "$$d"; then
+              echo "$$(date -u +%FT%TZ) shipped $$(basename "$$d")"
+            else
+              ok=0
+            fi
+          done
+          # Uploads: each file lands under a temporary name and is renamed only
+          # after a complete copy, and a file whose size differs is copied
+          # again — so an interrupted pass can never leave a truncated image
+          # that later passes mistake for a good one.
+          if [ -d /data/uploads ]; then
+            (cd /data/uploads && find . -type f -exec sh -c '
+              rc=0
+              for f; do
+                dst="/backups/uploads/$$f"
+                [ -e "$$dst" ] && [ "$$(stat -c %s "$$dst")" = "$$(stat -c %s "$$f")" ] && continue
+                mkdir -p "$$(dirname "$$dst")" && cp "$$f" "$$dst.partial" && mv "$$dst.partial" "$$dst" || rc=1
+              done
+              exit $$rc' sh {} +) || ok=0
+          fi
+          find /backups/db -name 'hexcrawl-*.db.gz' -mtime +"$$KEEP_DAYS" -delete
+          find /backups -name '*.partial' -mmin +120 -delete
+          if [ "$$ok" = 1 ]; then date -u +%FT%TZ > /backups/last-run; else echo "$$(date -u +%FT%TZ) backup pass FAILED"; fi
+          sleep 3600
+        done
+    volumes:
+      - hexcrawl_data:/data:ro
+      - hexcrawl_backups:/backups
+    healthcheck:
+      # Healthy while a pass has completed within the last three hours.
+      test: ["CMD-SHELL", "[ -n \"$$(find /backups/last-run -mmin -180 2>/dev/null)\" ]"]
+      interval: 5m
+      timeout: 20s
+      retries: 1
+      start_period: 2m
+
 volumes:
   hexcrawl_data:
-    external: true   # created out-of-band on the iSCSI LUN (see RUNBOOK)
+    external: true   # created out-of-band on the block device (see RUNBOOK)
+  hexcrawl_backups:
+    # ONE folder of a backups export, so the container can reach nothing else
+    # on that share. NFS v3; the export must allow this Docker HOST's address
+    # (the container itself never talks to the NAS).
+    driver: local
+    driver_opts:
+      type: nfs
+      o: "addr=${HEXCRAWL_BACKUP_NFS_SERVER},vers=3,tcp,soft,timeo=180,nolock"
+      device: ":${HEXCRAWL_BACKUP_NFS_PATH}"
 
 networks:
   homenet:
