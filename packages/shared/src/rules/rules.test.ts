@@ -138,8 +138,8 @@ function fullState(): CampaignState {
       time: { minutes: 8 * 60, travelMode: 'foot', pace: 'normal', partyHex: null, weather: null },
     },
     seats: [
-      { id: 'dm', role: 'dm', name: 'DM', characterId: null, online: true },
-      { id: 's1', role: 'player', name: 'Alice', characterId: 'char1', online: true },
+      { id: 'dm', role: 'dm', name: 'DM', characterId: null, online: true, hasLogin: false },
+      { id: 's1', role: 'player', name: 'Alice', characterId: 'char1', online: true, hasLogin: false },
     ],
     characters: [scout],
     maps: [],

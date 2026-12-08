@@ -28,6 +28,7 @@ import {
   CREATE_PASSWORD,
   MAX_UPLOAD_BYTES,
   RATE_LIMIT_CREATE,
+  RATE_LIMIT_AUTH,
   RATE_LIMIT_EXPORT,
   RATE_LIMIT_IMPORT,
   RATE_LIMIT_JOIN,
@@ -66,6 +67,13 @@ import {
 import type { Store } from '../state/store.js';
 import type { CampaignRuntime, SeatRecord } from '../state/runtime.js';
 import type { Hub } from '../ws/hub.js';
+import {
+  accountSeats,
+  mountAccountRoutes,
+  resolveSeat,
+  sessionAccount,
+  type AccountDeps,
+} from './accounts.js';
 
 export function seatCookieName(campaignId: string): string {
   return `hc_seat_${campaignId}`;
@@ -103,7 +111,7 @@ export interface SecurityOptions {
   rng?: Rng;
 }
 
-type RateLimitName = 'create' | 'import' | 'join' | 'export';
+type RateLimitName = 'create' | 'import' | 'join' | 'export' | 'auth';
 
 export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}): Hono {
   const app = new Hono();
@@ -124,6 +132,7 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
     import: new RateLimiter(rule('import', RATE_LIMIT_IMPORT), now),
     join: new RateLimiter(rule('join', RATE_LIMIT_JOIN), now),
     export: new RateLimiter(rule('export', RATE_LIMIT_EXPORT), now),
+    auth: new RateLimiter(rule('auth', RATE_LIMIT_AUTH), now),
   };
 
   /** Hono middleware: 429 (with Retry-After) once an IP outruns the window. */
@@ -159,6 +168,18 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       maxAge: 60 * 60 * 24 * 365,
     });
   };
+
+  // -- optional logins (http/accounts.ts) ------------------------------------
+
+  const accountDeps: AccountDeps = {
+    store,
+    hub,
+    authRateLimit: rateLimit('auth'),
+    getSeat,
+    setSeatCookie,
+    seatCookieName,
+  };
+  mountAccountRoutes(app, accountDeps);
 
   // -- campaign lifecycle ----------------------------------------------------
 
@@ -299,12 +320,16 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
     const runtime = store.getCampaign(c.req.param('id') ?? '');
     if (!runtime) return c.json({ error: 'Campaign not found' }, 404);
     const key = c.req.query('key') ?? null;
-    const seat = getSeat(c, runtime);
-    // Seated browsers need no invite verdict (and must not become an
-    // unthrottled key oracle just because their reloads bypass the limiter).
-    const keyRole = seat ? null :
+    const invited =
       key && secretEquals(key, runtime.dmSecret) ? 'dm'
         : key && secretEquals(key, runtime.playerSecret) ? 'player' : null;
+    // A signed-in browser is handed the seat its account owns here, which is
+    // how a character claim follows a player to a new device.
+    const seat = resolveSeat(c, runtime, accountDeps, invited);
+    const account = sessionAccount(c, store);
+    // Seated browsers need no invite verdict (and must not become an
+    // unthrottled key oracle just because their reloads bypass the limiter).
+    const keyRole = seat ? null : invited;
     if (!seat && !keyRole) {
       return c.json({ error: 'A valid invite link or campaign seat is required. Ask your DM for an invite.' }, 403);
     }
@@ -313,8 +338,15 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       name: runtime.campaign.name,
       description: runtime.campaign.settings.description,
       keyRole,
+      account: account ? { username: account.username } : null,
       seat: seat
-        ? { id: seat.id, role: seat.role, name: seat.name, characterId: seat.characterId }
+        ? {
+            id: seat.id,
+            role: seat.role,
+            name: seat.name,
+            characterId: seat.characterId,
+            hasLogin: Boolean(seat.accountId),
+          }
         : null,
       characters: [...runtime.characters.values()].map((ch) => ({
         id: ch.id,
@@ -340,12 +372,62 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
           ? 'player'
           : null;
     if (!role) return c.json({ error: 'Invalid invite link' }, 403);
-    // Reuse an existing seat if this browser already has one.
-    const existing = getSeat(c, runtime);
+    // Reuse an existing seat if this browser (or its login) already has one.
+    const existing = resolveSeat(c, runtime, accountDeps, role);
     if (existing && (existing.role === role || existing.role === 'dm')) {
       return c.json({ seatId: existing.id, role: existing.role });
     }
-    const seat = runtime.createSeat(role, body.data.name);
+    const account = sessionAccount(c, store);
+    const seat = runtime.createSeat(role, body.data.name, account?.id ?? null);
+    if (account) store.accounts.noteCampaign(account.id, runtime.id);
+    setSeatCookie(c as never, runtime, seat);
+    hub.scheduleSync(runtime);
+    return c.json({ seatId: seat.id, role: seat.role });
+  });
+
+  /**
+   * DM: mint a one-time sign-in link for a seat. Whoever opens it becomes that
+   * seat — character, notes and all — which is the recovery path for a player
+   * who lost their browser's seat and has no login (or forgot it).
+   */
+  app.post('/api/campaigns/:id/seats/:seatId/link', (c) => {
+    const runtime = store.getCampaign(c.req.param('id'));
+    if (!runtime) return c.json({ error: 'Campaign not found' }, 404);
+    if (getSeat(c, runtime)?.role !== 'dm') return c.json({ error: 'DM only' }, 403);
+    const seatId = c.req.param('seatId');
+    if (!runtime.seats.has(seatId)) return c.json({ error: 'Seat not found' }, 404);
+    return c.json({ token: runtime.issueSeatLink(seatId, now()) });
+  });
+
+  /**
+   * Spend a seat sign-in link. A POST, not a GET, so a chat app unfurling the
+   * link cannot use it up. The DM vouched for whoever holds the link, so a
+   * signed-in redeemer's login takes the seat over from any login it had —
+   * the way out of a forgotten password: make a new login, then open the link.
+   */
+  app.post('/api/campaigns/:id/seat-link', rateLimit('join'), async (c) => {
+    const runtime = store.getCampaign(c.req.param('id') ?? '');
+    if (!runtime) return c.json({ error: 'Campaign not found' }, 404);
+    const body = z
+      .object({ token: z.string().min(1).max(100) })
+      .safeParse(await c.req.json().catch(() => null));
+    const seat = body.success ? runtime.redeemSeatLink(body.data.token, now()) : null;
+    if (!seat) {
+      return c.json(
+        { error: 'That sign-in link has expired or was already used. Ask your DM for a new one.' },
+        403,
+      );
+    }
+    // Signed in: this seat is now that login's seat here (and its only one of
+    // this role). Signed out: the seat keeps whatever login it had, so a
+    // player who merely changed devices does not lose theirs.
+    const account = sessionAccount(c, store);
+    if (account && seat.accountId !== account.id) {
+      for (const other of accountSeats(runtime, account.id)) {
+        if (other.role === seat.role) store.linkSeat(runtime, other, null);
+      }
+      store.linkSeat(runtime, seat, account.id);
+    }
     setSeatCookie(c as never, runtime, seat);
     hub.scheduleSync(runtime);
     return c.json({ seatId: seat.id, role: seat.role });

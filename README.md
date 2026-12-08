@@ -109,9 +109,11 @@ docker run -d --name hex-crawl \
 ```
 
 Open <http://localhost:3000>, create a campaign, and you're at the DM table.
-There are no accounts: the **Setup tab** gives you a private **DM link** and a
+No account is required: the **Setup tab** gives you a private **DM link** and a
 shareable **player link**. Players open the player link, enter a name, and claim
-a character.
+a character. Anyone can also create an optional login (username and password) so
+their seat and character follow them to any device; for a player without one,
+_Setup → Seats_ can copy a one-time sign-in link for their seat.
 
 Everything persists in the `hexcrawl_data` volume (SQLite database + uploaded
 map images). Back a campaign up by copying that volume; restore it by putting it
@@ -161,10 +163,14 @@ Optional hardening, worth setting if strangers can reach your instance:
 | `RATE_LIMIT_WINDOW_SEC`                   | `60`        | Window for the per-IP rate limits below.                                                                                                                                                   |
 | `RATE_LIMIT_CREATE` / `RATE_LIMIT_IMPORT` | `3` / `3`   | Campaign creations / restores per IP per window. `0` disables.                                                                                                                             |
 | `RATE_LIMIT_JOIN` / `RATE_LIMIT_EXPORT`   | `10` / `10` | Join attempts / archive downloads per IP per window. `0` disables.                                                                                                                         |
+| `RATE_LIMIT_AUTH`                         | `10`        | Sign-in / sign-up attempts (optional logins) per IP per window. `0` disables.                                                                                                              |
 | `TRUST_PROXY`                             | `1`         | Take the client IP from the first `X-Forwarded-For` hop. Correct behind a reverse proxy; set `0` when the server is exposed directly, or the limits can be spoofed away.                   |
 
-**Threat model in short.** There are no accounts: a campaign's player key and DM
-key _are_ the authorization, exchanged at join time for an HttpOnly seat cookie.
+**Threat model in short.** A campaign's player key and DM key _are_ the
+authorization, exchanged at join time for an HttpOnly seat cookie. An optional
+login only re-issues the cookie of a seat that login already owns (scrypt
+password hashes, hashed session tokens, sign-in attempts limited by
+`RATE_LIMIT_AUTH`); it grants nothing a seat did not already have.
 The DM key is also the integration API's Bearer token and the export endpoint's
 `?key=`, so it grants everything — treat it like a password, and regenerate
 either key from _Settings → Invite links_ when a link leaks (old links stop

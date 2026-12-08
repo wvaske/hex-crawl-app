@@ -274,6 +274,22 @@ export const POSTGRES_SCHEMA = `
       updated_at BIGINT NOT NULL,
       PRIMARY KEY (campaign_id, plugin_id, key)
     );
+
+    CREATE TABLE IF NOT EXISTS account (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      username_key TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS account_session (
+      token_hash TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+      created_at BIGINT NOT NULL,
+      expires_at BIGINT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS account_session_account ON account_session(account_id);
 `;
 
 /**

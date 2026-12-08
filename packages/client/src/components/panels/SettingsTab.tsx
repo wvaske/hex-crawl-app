@@ -7,14 +7,32 @@ import {
 } from '@hexcrawl/shared';
 import { useSession } from '../../stores/session.js';
 import { send } from '../../ws.js';
-import { fetchInviteKeys, type InviteKeys } from '../../api.js';
+import { createSeatLink, fetchInviteKeys, type InviteKeys } from '../../api.js';
 import { DensityControl, TextSizeControl } from '../TopBar.js';
 import { PluginSettings } from './PluginSettings.js';
 import { Button, Field, Input, Section, Select, TextArea, Toggle, Lbl } from '../../ui/kit.js';
 
 export function SettingsTab({ campaignId }: { campaignId: string }) {
   const state = useSession((s) => s.state);
+  const [copiedSeat, setCopiedSeat] = useState<string | null>(null);
   if (!state) return null;
+
+  /** Mint a one-time sign-in link for a seat and put it on the clipboard. */
+  const copySeatLink = async (seatId: string) => {
+    try {
+      const token = await createSeatLink(campaignId, seatId);
+      const url = `${window.location.origin}/c/${campaignId}?seat=${token}`;
+      await navigator.clipboard.writeText(url);
+      setCopiedSeat(seatId);
+      setTimeout(() => setCopiedSeat(null), 2000);
+    } catch (err) {
+      useSession.getState().pushToast({
+        kind: 'error',
+        title: 'Sign-in link',
+        text: err instanceof Error ? err.message : 'Could not create the link',
+      });
+    }
+  };
 
   return (
     <div>
@@ -132,27 +150,47 @@ export function SettingsTab({ campaignId }: { campaignId: string }) {
 
       <Section title="Seats">
         <p className="text-xs text-ink-400 mb-2">
-          A seat is a browser that joined via an invite link. If a player lost their seat (new
-          device, cleared cookies), release their character here so they can claim it again after
-          re-joining, and remove the stale seat.
+          A seat is one person at the table. A seat marked 🔑 has a login, so its player can sign
+          in from any device and keep their character. For a player who lost their seat (new
+          device, cleared cookies) and has no login, <b>copy a sign-in link</b> and send it to
+          them: opening it puts them straight back in that seat. Links work once and expire after
+          a day. Forgotten password? Have them create a new login first, then open the link.
         </p>
         <ul className="space-y-1">
           {state.seats.map((seat) => {
             const isMe = seat.id === useSession.getState().seatId;
             return (
-              <li key={seat.id} className="flex items-center gap-2 text-sm text-ink-200">
+              <li
+                key={seat.id}
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-ink-200"
+              >
                 <span className={seat.online ? 'text-moss-500' : 'text-ink-600'}>●</span>
-                <span className="truncate">
+                <span className="truncate min-w-[4rem]">
                   {seat.name}
                   {isMe && <span className="text-brass-400"> (you)</span>}
                 </span>
                 <span className="text-xs text-ink-400 uppercase">{seat.role}</span>
+                {seat.hasLogin && (
+                  <span className="text-xs" title="Has a login: can sign in from any device">
+                    🔑
+                  </span>
+                )}
                 {seat.characterId && (
                   <span className="text-xs text-ink-400 truncate">
                     → {state.characters.find((c) => c.id === seat.characterId)?.name}
                   </span>
                 )}
-                <span className="flex-1" />
+                {/* Actions wrap to their own line as a group when the row is tight. */}
+                <span className="ml-auto flex items-center gap-2.5 whitespace-nowrap">
+                {!isMe && (
+                  <button
+                    className="text-xs text-ink-400 hover:text-brass-300 cursor-pointer"
+                    title="Copy a one-time link that signs a browser in as this seat (keeps its character)"
+                    onClick={() => void copySeatLink(seat.id)}
+                  >
+                    {copiedSeat === seat.id ? 'copied!' : 'sign-in link'}
+                  </button>
+                )}
                 {seat.characterId && !isMe && (
                   <button
                     className="text-xs text-ink-400 hover:text-brass-300 cursor-pointer"
@@ -179,6 +217,7 @@ export function SettingsTab({ campaignId }: { campaignId: string }) {
                     ✕<Lbl>Remove</Lbl>
                   </button>
                 )}
+                </span>
               </li>
             );
           })}

@@ -33,6 +33,16 @@ No accounts. A DM creates a campaign and receives two links:
 
 Right for personal-group use; role checks still happen on every server command.
 
+**Optional logins.** The cookie is the weak point: a new device or cleared
+cookies means a new seat, while the old one still holds the character. So a
+player may create a login (username + password, no email). A login never
+replaces the seat — it owns one (`seat.account_id`), and a signed-in browser is
+simply handed that seat's cookie, so the claim follows the player anywhere. For
+a player without a login, the DM can copy a one-time *sign-in link* for a seat
+from Setup → Seats. Email magic links, OAuth and membership management are the
+hosted-service work in issue #163; this is the slice that needs no outside
+service.
+
 ### The core loop
 
 1. DM preps: uploads a map image and/or paints terrain, aligns the hex grid, drops

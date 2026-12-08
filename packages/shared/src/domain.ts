@@ -472,6 +472,8 @@ export const SeatPublicSchema = z.object({
   name: z.string(),
   characterId: z.string().nullable(),
   online: z.boolean(),
+  /** True when the seat is bound to a login, so its player can return from any device. */
+  hasLogin: z.boolean().default(false),
 });
 export type SeatPublic = z.infer<typeof SeatPublicSchema>;
 
