@@ -586,9 +586,48 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   `focusRequest`), and nothing is sent until Save. Drawing an outline is
   `ui.outlineDraft`; a point is added on release only if the pointer did not
   travel, so a drag still pans.
-- Not built yet: derived borders between sibling maps and click-through,
-  cross-map routes, projected tokens/fog on parents, rotation in a placement,
-  and a tool to merge existing duplicate items.
+- **Outlines are drawn, not clicked.** In `ui.outlineDraft` mode a left drag
+  is a freehand stroke: the engine keeps raw pointer samples in
+  `outlineDown.pts` and paints them straight into `outlineStrokeG` (no store
+  writes, no per-hex work while the pointer moves), then on release thins
+  them with `simplifyPathTo` (RDP, ~2 screen px) and appends them to the
+  draft in ONE store update. A click is a single corner; `strokes` records
+  how many points each added so Undo takes back a whole stroke. Hex
+  membership is never stored: `hexInsideOutline` tests a hex centre against
+  the polygon when something asks.
+- **Borders and crossings are derived, never authored.** `transformBetween`
+  relates any two maps of one tree through their shared root, so a neighbour
+  needs no pairing: `crossingAt(maps, mapId, hex)` says which map owns a hex
+  that lies OUTSIDE `mapId`'s outline (the most detailed connected map whose
+  outline covers that ground, else null) and `convertHex` restates a hex in
+  another map's grid. Both maps need an outline; a map without one never
+  hands anything over. The engine draws neighbours' outlines past the
+  border (`drawNesting`, blue, "→ name") and Inspect offers "Open <map>",
+  which arrives at the matching hex through `ui.pendingFocus`.
+- **Movers cross on the walk.** A route is always in the mover's own map's
+  hexes and may run on into the margin. `advanceTravellers` checks
+  `crossingAt` after every step; on a hit the walk stops for that tick,
+  `runtime.moveTokenToMap` carries the token (same id) to the matching hex,
+  its waypoints are restated with `convertHex`, the rest is re-planned on the
+  new map and banked minutes carry over. Presence content follows through
+  `moveContentToMap` (footprint dropped: it was the old grid's). Tracks get
+  one trail per map (`tracksOn`; ids are campaign-wide), journal entries are
+  stamped with `mapId` and `token.report` reveals fog per map.
+  `TravellerMove.crossed` / `waypointsBefore` / `trailId` are what
+  `restoreTravellers` needs to undo a crossing — anything that keys a token
+  by the map it WAS on (a stored undo closure, a panel) must look it up with
+  `findToken` instead.
+- **Ordering a journey to another map.** `token.route` takes an optional
+  `mapId` naming the grid the waypoints are in; the client instead converts
+  each click itself when the viewed map is not the mover's, so a draft stays
+  in one frame. The destination map's DM snapshot carries
+  `mapState.incoming` (`runtime.incomingRoutes`: the margin tail of routes
+  on other maps that end on this one, restated here) and the engine dashes
+  it from the border. Players get `incoming: []`.
+- Not built yet: the PARTY crossing a border (party moves still stay on one
+  map), neighbours' map images past the border (only outlines are ghosted),
+  projected tokens/fog on parents, rotation in a placement, links between
+  maps with no shared parent, and a tool to merge existing duplicate items.
 
 ## Logins and keeping a seat (first slice of #163)
 

@@ -5,6 +5,8 @@ import {
   placementWouldCycle,
   pointInOutline,
   projectContents,
+  simplifyPath,
+  simplifyPathTo,
   suggestedPlacementScale,
   transformToAncestor,
 } from './nesting.js';
@@ -117,5 +119,21 @@ describe('nested maps', () => {
     const world = map('world', { milesPerHex: 24, hexSize: 12 });
     const region = map('region', { milesPerHex: 6, hexSize: 12 });
     expect(suggestedPlacementScale(region, world)).toBeCloseTo(0.25);
+  });
+
+  it('thins a freehand stroke to its corners', () => {
+    // An L drawn with a sample every pixel and a little hand wobble.
+    const stroke = [
+      ...Array.from({ length: 200 }, (_, i) => ({ x: i, y: Math.sin(i) * 0.4 })),
+      ...Array.from({ length: 200 }, (_, i) => ({ x: 200 + Math.sin(i) * 0.4, y: i })),
+    ];
+    const thin = simplifyPath(stroke, 2);
+    expect(thin.length).toBeLessThanOrEqual(4);
+    expect(thin[0]).toEqual(stroke[0]);
+    expect(thin[thin.length - 1]).toEqual(stroke[stroke.length - 1]);
+    expect(thin.some((p) => Math.abs(p.x - 200) < 3 && Math.abs(p.y) < 3)).toBe(true);
+    // A wiggly line is forced under a point budget by loosening the tolerance.
+    const wiggle = Array.from({ length: 5000 }, (_, i) => ({ x: i, y: (i % 2) * 50 }));
+    expect(simplifyPathTo(wiggle, 1, 100).length).toBeLessThanOrEqual(100);
   });
 });

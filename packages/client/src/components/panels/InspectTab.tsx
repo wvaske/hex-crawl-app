@@ -18,7 +18,9 @@ import {
   hexToPixel,
   mapLayout,
   pointInOutline,
-  projectedOutline,
+  outlineOn,
+  isAncestor,
+  convertHex,
   isFullContent,
   clueObserveSet,
   describeGate,
@@ -81,10 +83,15 @@ export function InspectTab() {
   const mapIndex = new Map(state.maps.map((m) => [m.id, m]));
   const here = hexToPixel(mapLayout(map), hex);
   const childMaps = state.maps.filter((m) => {
-    if (m.id === map.id || !m.placement) return false;
-    const outline = projectedOutline(mapIndex, m.id, map.id);
+    if (m.id === map.id || isAncestor(mapIndex, m.id, map.id)) return false;
+    const outline = outlineOn(mapIndex, m.id, map.id);
     return outline.length >= 3 && pointInOutline(outline, here);
   });
+  const openAt = (mapId: string) => {
+    const at = convertHex(mapIndex, map.id, mapId, hex);
+    if (at) useUi.getState().set('pendingFocus', { mapId, ...at });
+    viewMap(mapId);
+  };
   // Terrain difficulty on this hex's edges, named by compass bearing.
   const edgeNotes = edgesAround(indexEdges(ms.edges), hex).map((e) => ({
     ...e,
@@ -300,8 +307,8 @@ export function InspectTab() {
                 key={m.id}
                 size="sm"
                 variant="ghost"
-                onClick={() => viewMap(m.id)}
-                title="This hex is covered by a more detailed map; open it in this tab"
+                onClick={() => openAt(m.id)}
+                title="Another map covers this ground; open it in this tab at the same spot"
               >
                 🗺️ Open {m.name}
               </Button>

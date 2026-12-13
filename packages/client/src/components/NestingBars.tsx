@@ -97,23 +97,34 @@ export function OutlineBar() {
     <div className={BAR}>
       <span className="text-brass-300">
         {n === 0
-          ? 'Click around the edge of the map to outline it'
+          ? 'Drag along the edge of the map to outline it'
           : `${n} point${n === 1 ? '' : 's'}${n < 3 ? ' (at least 3)' : ''}`}
       </span>
-      <span className="text-ink-400">Everything outside is margin · drag to pan</span>
+      <span className="text-ink-400">
+        Drag to draw, click for a corner · right-drag or Space to pan · the ends join up
+      </span>
       <Button
         size="sm"
         variant="ghost"
         disabled={n === 0}
-        onClick={() => setUi('outlineDraft', { ...draft, points: draft.points.slice(0, -1) })}
+        title="Take back the last stroke or corner"
+        onClick={() => {
+          const strokes = draft.strokes ?? [];
+          const last = Math.max(1, strokes[strokes.length - 1] ?? 1);
+          setUi('outlineDraft', {
+            ...draft,
+            points: draft.points.slice(0, -last),
+            strokes: strokes.slice(0, -1),
+          });
+        }}
       >
-        Undo point
+        Undo
       </Button>
       <Button
         size="sm"
         variant="ghost"
         disabled={n === 0}
-        onClick={() => setUi('outlineDraft', { ...draft, points: [] })}
+        onClick={() => setUi('outlineDraft', { ...draft, points: [], strokes: [] })}
       >
         Start over
       </Button>

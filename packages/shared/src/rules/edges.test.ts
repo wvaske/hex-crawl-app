@@ -136,6 +136,7 @@ describe('player filter', () => {
         markers: [],
         contents: [],
         projected: [],
+      incoming: [],
         pendingMoves: [],
         trails: [],
         trailSigns: [],

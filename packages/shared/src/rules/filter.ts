@@ -109,6 +109,8 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
             const view = contentPlayerView(p.content, viewer.characterId, full);
             return view ? [{ ...p, content: view }] : [];
           }),
+          // Other groups' plans are the DM's to know.
+          incoming: [],
           pendingMoves: mapState.pendingMoves,
           // Track definitions never reach players (only discovered signs do),
           // but a road is terrain: players get the stretch on hexes they know.

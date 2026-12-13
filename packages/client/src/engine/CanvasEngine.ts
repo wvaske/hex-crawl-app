@@ -57,7 +57,10 @@ import {
   hexKey,
   hexRange,
   hexToPixel,
-  projectedOutline,
+  convertHex,
+  isAncestor,
+  outlineOn,
+  simplifyPathTo,
   hexesInPixelRect,
   indexToFineCenter,
   isNight,
@@ -136,6 +139,9 @@ interface TokenView {
  * Owns the PixiJS scene. React never touches Pixi: the engine subscribes to
  * the session/ui stores and reconciles the display list imperatively.
  */
+/** `MapInfo.outline` holds at most this many points (shared schema). */
+const MAX_OUTLINE_POINTS = 2000;
+
 export class CanvasEngine {
   private app = new Application();
   private viewport!: Viewport;
@@ -155,7 +161,9 @@ export class CanvasEngine {
   private placeSprites = new Map<string, Sprite>();
   private placeKey = '';
   private placeDrag: { start: { x: number; y: number }; x: number; y: number } | null = null;
-  private outlineDown: { x: number; y: number } | null = null;
+  /** An outline stroke in flight: screen start, and the world samples so far. */
+  private outlineDown: { x: number; y: number; pts: { x: number; y: number }[] } | null = null;
+  private outlineStrokeG = new Graphics();
   private pointerGlobal = { x: 0, y: 0 };
   private lastNestKey = '';
   private lastProjected: NonNullable<CampaignState['mapState']>['projected'] = [];
@@ -295,6 +303,7 @@ export class CanvasEngine {
     this.viewport.addChild(this.placeC);
     this.viewport.addChild(this.nestG);
     this.viewport.addChild(this.nestLabelsC);
+    this.viewport.addChild(this.outlineStrokeG);
     this.viewport.addChild(this.pinsC);
     this.viewport.addChild(this.tintG);
     this.viewport.addChild(this.routesG);
@@ -320,6 +329,7 @@ export class CanvasEngine {
       this.placeC,
       this.nestG,
       this.nestLabelsC,
+      this.outlineStrokeG,
       this.pinsC,
       this.tintG,
       this.routesG,
@@ -578,6 +588,15 @@ export class CanvasEngine {
     if (layoutChanged && this.lastMapIdForCenter !== map.id) {
       this.lastMapIdForCenter = map.id;
       this.recenter();
+      // Arriving from another map at a particular spot ("Open <map>").
+      const focus = useUi.getState().pendingFocus;
+      if (focus) {
+        useUi.getState().set('pendingFocus', null);
+        if (focus.mapId === map.id) {
+          this.centerOnHex(focus);
+          useUi.getState().selectHex({ q: focus.q, r: focus.r });
+        }
+      }
       // Sense/trail/area-highlight cells belong to the previous map.
       useUi.getState().set('senseHighlight', null);
       this.drawSenseHighlight();
@@ -1946,6 +1965,18 @@ export class CanvasEngine {
       g.circle(end.x, end.y, size * 0.22);
       g.stroke({ width: Math.max(1, size * 0.05), color: 0xffffff, alpha: 0.9 });
     }
+    // Movers on a neighbouring map whose route runs onto this one (DM only).
+    for (const inc of useSession.getState().state?.mapState?.incoming ?? []) {
+      const pts = inc.cells.map((h) => hexToPixel(this.layout!, h));
+      if (pts.length === 0) continue;
+      dashed(pts, inc.color, 0.6, Math.max(1.5, size * 0.1));
+      const start = pts[0]!;
+      const end = pts[pts.length - 1]!;
+      g.circle(start.x, start.y, size * 0.3);
+      g.stroke({ width: Math.max(1, size * 0.07), color: inc.color, alpha: 0.9 });
+      g.circle(end.x, end.y, size * 0.22);
+      g.fill({ color: inc.color, alpha: 0.6 });
+    }
     const draft = useUi.getState().routeDraft;
     if (draft) {
       const view = this.tokens.get(draft.tokenId);
@@ -2200,11 +2231,14 @@ export class CanvasEngine {
         this.viewport.plugins.pause('drag');
         return;
       }
-      // Drawing this map's outline: a click (not a drag, which pans) drops a
-      // point. Decided on release, in `finish`.
+      // Drawing this map's outline: drag to draw the edge freehand, click
+      // for a single corner. The stroke is only pointer samples while it is
+      // in flight (no per-hex work, nothing in the store); `finish` thins it
+      // and appends it to the draft in one go. Right/middle drag or Space pans.
       if (ui.outlineDraft && isDm) {
-        this.outlineDown = { x: e.global.x, y: e.global.y };
-        this.panning = true;
+        const world = this.viewport.toWorld(e.global.x, e.global.y);
+        this.outlineDown = { x: e.global.x, y: e.global.y, pts: [{ x: world.x, y: world.y }] };
+        this.viewport.plugins.pause('drag');
         return;
       }
 
@@ -2242,18 +2276,36 @@ export class CanvasEngine {
       // checks the orders again). A `send` draft goes out on the first click.
       if (ui.routeDraft) {
         const draft = ui.routeDraft;
+        // The draft is kept in the mover's own map's hexes. A click on a
+        // different (connected) map is restated there, so a destination can
+        // be picked on the map it is actually on.
+        const st = useSession.getState().state;
+        const viewedId = this.lastMap?.id ?? '';
+        const homeId =
+          this.tokens.get(draft.tokenId)?.token.mapId ??
+          st?.movers.find((m) => m.tokenId === draft.tokenId)?.mapId ??
+          viewedId;
+        const wp =
+          homeId === viewedId
+            ? { q: hex.q, r: hex.r }
+            : convertHex(new Map((st?.maps ?? []).map((m) => [m.id, m])), viewedId, homeId, hex);
+        if (!wp) {
+          useSession.getState().pushToast({
+            kind: 'error',
+            title: 'Not connected',
+            text: 'This map is not placed alongside the one they are on.',
+          });
+          return;
+        }
         if (draft.send) {
           useUi.getState().set('routeDraft', null);
-          send({ kind: 'token.route', tokenId: draft.tokenId, waypoints: [{ q: hex.q, r: hex.r }] });
+          send({ kind: 'token.route', tokenId: draft.tokenId, waypoints: [wp] });
           useSession.getState().pushToast({ kind: 'info', title: 'Sent', text: 'They set out as the clock runs.' });
           return;
         }
         const last = draft.waypoints[draft.waypoints.length - 1];
-        if (!last || last.q !== hex.q || last.r !== hex.r) {
-          useUi.getState().set('routeDraft', {
-            ...draft,
-            waypoints: [...draft.waypoints, { q: hex.q, r: hex.r }],
-          });
+        if (!last || last.q !== wp.q || last.r !== wp.r) {
+          useUi.getState().set('routeDraft', { ...draft, waypoints: [...draft.waypoints, wp] });
         }
         return;
       }
@@ -2399,6 +2451,22 @@ export class CanvasEngine {
 
     this.viewport.on('pointermove', (e) => {
       this.pointerGlobal = { x: e.global.x, y: e.global.y };
+      if (this.outlineDown) {
+        const pts = this.outlineDown.pts;
+        const world = this.viewport.toWorld(e.global.x, e.global.y);
+        const last = pts[pts.length - 1]!;
+        const gap = 2 / this.viewport.scale.x;
+        if (Math.hypot(world.x - last.x, world.y - last.y) >= gap) {
+          pts.push({ x: world.x, y: world.y });
+          const g = this.outlineStrokeG;
+          g.clear();
+          g.poly(pts.flatMap((p) => [p.x, p.y]), false).stroke({
+            color: 0xe0b860,
+            width: 3 / this.viewport.scale.x,
+          });
+        }
+        return;
+      }
       if (this.placeDrag) {
         const placing = useUi.getState().placing;
         const world = this.viewport.toWorld(e.global.x, e.global.y);
@@ -2468,13 +2536,32 @@ export class CanvasEngine {
       if (this.outlineDown) {
         const down = this.outlineDown;
         this.outlineDown = null;
+        this.outlineStrokeG.clear();
+        this.viewport.plugins.resume('drag');
         const draft = useUi.getState().outlineDraft;
-        const moved = Math.hypot(this.pointerGlobal.x - down.x, this.pointerGlobal.y - down.y);
-        if (draft && moved < 6) {
-          const world = this.viewport.toWorld(down.x, down.y);
+        if (draft) {
+          const moved = Math.hypot(this.pointerGlobal.x - down.x, this.pointerGlobal.y - down.y);
+          // A click is one corner; a drag is a stroke, thinned to the points
+          // that carry its shape (about 2px of slack on screen).
+          const added =
+            moved < 6 && down.pts.length < 4
+              ? [down.pts[0]!]
+              : simplifyPathTo(
+                  down.pts,
+                  2 / this.viewport.scale.x,
+                  Math.max(2, MAX_OUTLINE_POINTS - draft.points.length),
+                );
+          // A stroke picked up where the last one ended would double that corner.
+          const tail = draft.points[draft.points.length - 1];
+          const join = 4 / this.viewport.scale.x;
+          const fresh = added
+            .map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }))
+            .filter((p, i) => !(i === 0 && tail && Math.hypot(p.x - tail.x, p.y - tail.y) <= join));
+          const points = [...draft.points, ...fresh].slice(0, MAX_OUTLINE_POINTS);
           useUi.getState().set('outlineDraft', {
             ...draft,
-            points: [...draft.points, { x: Math.round(world.x), y: Math.round(world.y) }],
+            points,
+            strokes: [...(draft.strokes ?? []), points.length - draft.points.length],
           });
         }
       }
@@ -2615,23 +2702,29 @@ export class CanvasEngine {
       for (const p of drafting) g.circle(p.x, p.y, size * 0.22).fill({ color: 0xe0b860 });
     }
 
-    // Child maps: where each one lies on this map.
+    // Other maps of the same tree: child maps (where each lies on this one)
+    // and neighbours (the ground past this map's border that another map
+    // covers). A map above this one is not drawn: it surrounds everything.
     const maps = new Map(state.maps.map((m) => [m.id, m]));
     for (const child of state.maps) {
-      if (child.id === map.id || !child.placement) continue;
+      if (child.id === map.id || isAncestor(maps, child.id, map.id)) continue;
       if (child.id === useUi.getState().placing?.childId) continue;
-      const outline = projectedOutline(maps, child.id, map.id);
+      const outline = outlineOn(maps, child.id, map.id);
       if (outline.length < 3) continue;
+      const nested = isAncestor(maps, map.id, child.id);
       const flat = outline.flatMap((p) => [p.x, p.y]);
-      g.poly(flat).fill({ color: 0x7fd0c0, alpha: 0.05 }).stroke({ color: 0x7fd0c0, width: size * 0.1, alpha: 0.75 });
+      const tone = nested ? 0x7fd0c0 : 0xa9b8f0;
+      g.poly(flat)
+        .fill({ color: tone, alpha: nested ? 0.05 : 0.12 })
+        .stroke({ color: tone, width: size * 0.1, alpha: 0.75 });
       const top = outline.reduce((a, b) => (b.y < a.y ? b : a));
       const label = new Text({
-        text: child.name,
+        text: nested ? child.name : `→ ${child.name}`,
         style: {
           fontFamily: 'Georgia, "Times New Roman", serif',
           fontStyle: 'italic',
           fontSize: PIN_BASE_FONT,
-          fill: 0xbfe9df,
+          fill: nested ? 0xbfe9df : 0xd6defa,
           stroke: { color: 0x10201c, width: PIN_BASE_FONT * 0.16 },
         },
         resolution: 3,
