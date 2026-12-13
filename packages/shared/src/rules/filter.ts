@@ -143,6 +143,7 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
         ),
       },
     },
+    partyMapId: full.partyMapId,
     seats: full.seats,
     characters: full.characters,
     maps: full.maps,

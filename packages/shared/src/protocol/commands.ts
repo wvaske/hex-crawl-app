@@ -644,11 +644,15 @@ export const ContentApplyEdgesCommand = z.object({
   difficulty: EdgeDifficultySchema.nullable(),
 });
 
-/** Any seat: view a different map on this connection (handled per-connection). */
+/**
+ * Any seat: view a different map on this connection (handled per-connection,
+ * so two tabs of one seat can show two maps). `null` goes back to following
+ * the campaign's active map.
+ */
 export const ViewMapCommand = z.object({
   ...base,
   kind: z.literal('view.map'),
-  mapId: z.string(),
+  mapId: z.string().nullable(),
 });
 
 // --- trails -----------------------------------------------------------------

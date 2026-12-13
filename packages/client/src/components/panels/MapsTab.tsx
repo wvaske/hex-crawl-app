@@ -5,6 +5,7 @@ import { send } from '../../ws.js';
 import { uploadMapImage } from '../../api.js';
 import { Button, EmptyNote, Field, Input, Section, cx, Lbl } from '../../ui/kit.js';
 import { useUi } from '../../stores/ui.js';
+import { mapHref, viewMap } from '../../viewMap.js';
 
 export function MapsTab({ campaignId }: { campaignId: string }) {
   const state = useSession((s) => s.state);
@@ -45,10 +46,36 @@ export function MapsTab({ campaignId }: { campaignId: string }) {
                   ? 'border-brass-500/50 bg-brass-500/10 text-brass-300'
                   : 'border-transparent hover:bg-ink-850 text-ink-200',
               )}
-              onClick={() => send({ kind: 'map.setActive', mapId: m.id })}
+              onClick={() => viewMap(m.id)}
+              title="Show this map in this tab"
             >
               <span className="flex-1 truncate">{m.name}</span>
-              {m.id === state.campaign.activeMapId && <span className="text-[0.625rem]">ACTIVE</span>}
+              {m.id === state.partyMapId ? (
+                <span className="text-[0.625rem]" title="The party map: what every tab follows by default">
+                  ★ PARTY
+                </span>
+              ) : (
+                <button
+                  className="text-ink-400 hover:text-brass-300 text-xs cursor-pointer"
+                  title="Make this the party map: every tab that has not picked its own switches to it"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    send({ kind: 'map.setActive', mapId: m.id });
+                  }}
+                >
+                  ☆<Lbl>Make party map</Lbl>
+                </button>
+              )}
+              <a
+                className="text-ink-400 hover:text-brass-300 text-xs"
+                href={mapHref(m.id)}
+                target="_blank"
+                rel="noreferrer"
+                title="Open this map in a new tab, next to this one"
+                onClick={(e) => e.stopPropagation()}
+              >
+                ↗<Lbl>New tab</Lbl>
+              </a>
               {state.maps.length > 1 && (
                 <button
                   className="text-ink-400 hover:text-ember-500 text-xs cursor-pointer"

@@ -614,6 +614,7 @@ export class CampaignRuntime {
     const mapId = viewMapId && this.maps.has(viewMapId) ? viewMapId : this.campaign.activeMapId;
     return {
       campaign: { ...this.campaign, activeMapId: mapId },
+      partyMapId: this.campaign.activeMapId,
       seats: this.seatsPublic(),
       characters: [...this.characters.values()],
       maps: [...this.maps.values()].sort((a, b) => a.sortOrder - b.sortOrder),

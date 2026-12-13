@@ -4,6 +4,7 @@ import { fetchMapThumbs, type MapThumb } from '../api.js';
 import { useSession } from '../stores/session.js';
 import { useUi } from '../stores/ui.js';
 import { send } from '../ws.js';
+import { viewMap } from '../viewMap.js';
 import { Button, EmptyNote, Input, Select, cx, Lbl } from '../ui/kit.js';
 
 /**
@@ -102,7 +103,7 @@ export function MapManagerDialog({
                   key={m.id}
                   map={m}
                   thumb={thumbs[m.id]}
-                  active={m.id === state?.campaign.activeMapId}
+                  active={m.id === state?.partyMapId}
                   selected={m.id === selected?.id}
                   first={i === 0}
                   last={i === arr.length - 1}
@@ -163,7 +164,7 @@ function MapCard({
         >
           {map.name}
         </span>
-        {active && <span className="text-[0.625rem] text-brass-300">ACTIVE</span>}
+        {active && <span className="text-[0.625rem] text-brass-300">★ PARTY</span>}
         <button
           className="text-ink-400 hover:text-ink-100 text-xs cursor-pointer disabled:opacity-25"
           disabled={first}
@@ -278,7 +279,8 @@ function Row({
 function MapSettingsForm({ map, canDelete }: { map: MapInfo; canDelete: boolean }) {
   const patch = (p: Record<string, unknown>) =>
     send({ kind: 'map.update', mapId: map.id, patch: p });
-  const active = useSession((s) => s.state?.campaign.activeMapId) === map.id;
+  const active = useSession((s) => s.state?.partyMapId) === map.id;
+  const viewed = useSession((s) => s.state?.campaign.activeMapId) === map.id;
 
   return (
     <div className="space-y-1">
@@ -296,9 +298,19 @@ function MapSettingsForm({ map, canDelete }: { map: MapInfo; canDelete: boolean 
           size="sm"
           variant={active ? 'ghost' : 'primary'}
           disabled={active}
+          title="The party map is what every tab follows until it picks a map of its own"
           onClick={() => send({ kind: 'map.setActive', mapId: map.id })}
         >
-          {active ? 'Active' : 'Set active'}
+          {active ? '★ Party map' : 'Make party map'}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={viewed}
+          title="Show this map in this tab only"
+          onClick={() => viewMap(map.id)}
+        >
+          {viewed ? 'Viewing' : 'View'}
         </Button>
         <Button
           size="sm"
@@ -343,7 +355,7 @@ function MapSettingsForm({ map, canDelete }: { map: MapInfo; canDelete: boolean 
               className="whitespace-nowrap"
               title="Close this dialog and click both ends of the map image's scale bar; the hex size is solved from the distance it shows"
               onClick={() => {
-                if (!active) send({ kind: 'map.setActive', mapId: map.id });
+                viewMap(map.id);
                 useUi.getState().set('mapManagerOpen', false);
                 useUi.getState().setTool('calibrate');
               }}
