@@ -165,6 +165,8 @@ export class Store {
       encounterCheck: EncounterCheckConfigSchema.parse({}),
       sortOrder: 0,
       inheritedFields: [...INHERITABLE_MAP_FIELDS],
+      placement: null,
+      outline: [],
     });
     runtime.setActiveMap(mapId);
     return { runtime, dmSeat };

@@ -12,6 +12,7 @@ import { ContentDialog } from '../components/ContentDialog.js';
 import { EmptyMapHint, HexReadout } from '../components/StatusOverlays.js';
 import { PendingMoves } from '../components/PendingMoves.js';
 import { SelectionBar } from '../components/SelectionBar.js';
+import { OutlineBar, PlacementBar } from '../components/NestingBars.js';
 import { PinActions } from '../components/PinActions.js';
 import { LocationDialog } from '../components/LocationDialog.js';
 import { EncounterDialog } from '../components/EncounterDialog.js';
@@ -75,6 +76,12 @@ export function TableView({ campaignId }: { campaignId: string }) {
         }
         if (state.regionManagerOpen) {
           state.set('regionManagerOpen', false);
+          return;
+        }
+        // Nested maps: Escape abandons an alignment or an outline in progress.
+        if (state.placing || state.outlineDraft) {
+          state.set('placing', null);
+          state.set('outlineDraft', null);
           return;
         }
       }
@@ -195,6 +202,8 @@ export function TableView({ campaignId }: { campaignId: string }) {
         <PendingMoves />
         {role === 'dm' && <Toolbar />}
         {role === 'dm' && <SelectionBar />}
+        {role === 'dm' && <PlacementBar />}
+        {role === 'dm' && <OutlineBar />}
         {role === 'dm' && <PinActions />}
         <PanelShell campaignId={campaignId} />
         {!hasState && (

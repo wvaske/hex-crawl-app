@@ -538,6 +538,21 @@ export const EncounterCheckConfigSchema = z.object({
 });
 export type EncounterCheckConfig = z.infer<typeof EncounterCheckConfigSchema>;
 
+/**
+ * Where a child map sits on its parent: child world pixels × `scale` +
+ * (`x`, `y`) = parent world pixels. Set by dragging and sizing the child
+ * over the parent (see `shared/rules/nesting.ts`).
+ */
+export const MapPlacementSchema = z.object({
+  parentId: z.string(),
+  x: z.number(),
+  y: z.number(),
+  scale: z.number().min(0.0001).max(10000),
+});
+export type MapPlacement = z.infer<typeof MapPlacementSchema>;
+
+export const MapPointSchema = z.object({ x: z.number(), y: z.number() });
+
 export const MapInfoSchema = z.object({
   id: z.string(),
   name: z.string().min(1).max(120),
@@ -568,8 +583,17 @@ export const MapInfoSchema = z.object({
    * inheritance themselves. Editing a field here drops it from this list.
    */
   inheritedFields: z.array(z.string()).default([]),
+  /** The parent map this one is a detailed part of, and where it lies on it. */
+  placement: MapPlacementSchema.nullable().default(null),
+  /**
+   * The part of the (rectangular) map that is really the map: a polygon in
+   * world pixels. Fewer than three points means the whole map counts.
+   */
+  outline: z.array(MapPointSchema).max(2000).default([]),
 });
 export type MapInfo = z.infer<typeof MapInfoSchema>;
+/** The two nesting fields as stored together (the map row's `nesting` JSON). */
+export const MapNestingSchema = MapInfoSchema.pick({ placement: true, outline: true });
 
 export const ImageLayerSchema = z.object({
   id: z.string(),
@@ -1291,6 +1315,21 @@ export const MapStateSchema = z.object({
   markers: z.array(MarkerSchema),
   /** DM: full Content[]; players: ContentPlayerView[] */
   contents: z.array(z.union([ContentSchema, ContentPlayerViewSchema])),
+  /**
+   * Always-labelled content of the maps nested under this one, at the hex it
+   * lands on here. Each entry's `content` is the home map's own record (its
+   * `mapId`, `q`, `r` are the home map's), so edits go to the one item.
+   */
+  projected: z
+    .array(
+      z.object({
+        q: z.number().int(),
+        r: z.number().int(),
+        mapName: z.string(),
+        content: z.union([ContentSchema, ContentPlayerViewSchema]),
+      }),
+    )
+    .default([]),
   pendingMoves: z.array(PendingMoveSchema).default([]),
   /** DM only: full trail definitions (players receive trailSigns instead). */
   trails: z.array(TrailSchema).default([]),

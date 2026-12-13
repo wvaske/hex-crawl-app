@@ -16,6 +16,8 @@ import {
   MarkerSchema,
   TerrainIdSchema,
   EdgeDifficultySchema,
+  MapPlacementSchema,
+  MapPointSchema,
   TokenKindSchema,
   TrailSchema,
   RetinueSchema,
@@ -645,6 +647,19 @@ export const ContentApplyEdgesCommand = z.object({
 });
 
 /**
+ * DM: nest a map. `placement` puts it on a parent (null detaches it);
+ * `outline` marks the part of the rectangle that is really the map (empty
+ * clears it). Omitted fields are left alone.
+ */
+export const MapNestCommand = z.object({
+  ...base,
+  kind: z.literal('map.nest'),
+  mapId: z.string(),
+  placement: MapPlacementSchema.nullable().optional(),
+  outline: z.array(MapPointSchema).max(2000).optional(),
+});
+
+/**
  * Any seat: view a different map on this connection (handled per-connection,
  * so two tabs of one seat can show two maps). `null` goes back to following
  * the campaign's active map.
@@ -905,6 +920,7 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   ContentApplyTerrainCommand,
   ContentApplyEdgesCommand,
   ViewMapCommand,
+  MapNestCommand,
   TrailUpsertCommand,
   TrailDeleteCommand,
   CluesGenerateCommand,

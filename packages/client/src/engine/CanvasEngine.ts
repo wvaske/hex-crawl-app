@@ -57,6 +57,7 @@ import {
   hexKey,
   hexRange,
   hexToPixel,
+  projectedOutline,
   hexesInPixelRect,
   indexToFineCenter,
   isNight,
@@ -145,6 +146,19 @@ export class CanvasEngine {
   private gridG = new Graphics();
   // Terrain difficulty marks on hex edges, drawn over the grid.
   private edgesG = new Graphics();
+  /** Nested maps: the margin mask outside this map's outline, child outlines, the outline draft. */
+  private nestG = new Graphics();
+  private nestLabelsC = new Container();
+  /** Nested maps: the child map being aligned over this one. */
+  private placeC = new Container();
+  private placeOutlineG = new Graphics();
+  private placeSprites = new Map<string, Sprite>();
+  private placeKey = '';
+  private placeDrag: { start: { x: number; y: number }; x: number; y: number } | null = null;
+  private outlineDown: { x: number; y: number } | null = null;
+  private pointerGlobal = { x: 0, y: 0 };
+  private lastNestKey = '';
+  private lastProjected: NonNullable<CampaignState['mapState']>['projected'] = [];
   // Fog is a dark sheet with the non-hidden hexes erased out of it. The erase
   // happens inside a filtered container (its own offscreen pass), so holes are
   // pixel-perfect — no polygon-with-holes triangulation, which produced sliver
@@ -278,6 +292,9 @@ export class CanvasEngine {
     this.viewport.addChild(this.terrainG);
     this.viewport.addChild(this.gridG);
     this.viewport.addChild(this.edgesG);
+    this.viewport.addChild(this.placeC);
+    this.viewport.addChild(this.nestG);
+    this.viewport.addChild(this.nestLabelsC);
     this.viewport.addChild(this.pinsC);
     this.viewport.addChild(this.tintG);
     this.viewport.addChild(this.routesG);
@@ -300,6 +317,9 @@ export class CanvasEngine {
       this.terrainG,
       this.gridG,
       this.edgesG,
+      this.placeC,
+      this.nestG,
+      this.nestLabelsC,
       this.pinsC,
       this.tintG,
       this.routesG,
@@ -358,6 +378,21 @@ export class CanvasEngine {
           u.movingContentId || u.movingTokenId || u.routeDraft ? 'crosshair' : 'default';
       }
       if (u.routeDraft !== prev.routeDraft) this.drawRoutes();
+      if (u.placing !== prev.placing) {
+        // The saved outline of the map being moved would only confuse.
+        if (u.placing?.childId !== prev.placing?.childId) this.drawNesting();
+        void this.syncPlacing();
+        this.viewport.cursor = u.placing ? 'move' : 'default';
+      }
+      if (u.placeScaleBy !== null && u.placeScaleBy !== prev.placeScaleBy) {
+        const c = this.viewport.center;
+        this.scalePlacing(u.placeScaleBy, { x: c.x, y: c.y });
+        useUi.getState().set('placeScaleBy', null);
+      }
+      if (u.outlineDraft !== prev.outlineDraft) {
+        this.drawNesting();
+        this.viewport.cursor = u.outlineDraft ? 'crosshair' : 'default';
+      }
       if (u.focusRequest && u.focusRequest !== prev.focusRequest) {
         this.centerOnHex(u.focusRequest);
         useUi.getState().set('focusRequest', null);
@@ -507,8 +542,18 @@ export class CanvasEngine {
     this.drawPendingMoves(ms.pendingMoves);
     this.drawRoutes();
 
+    // Outlines depend on every map's nesting, not just this one's.
+    const nestKey =
+      map.id + '|' + JSON.stringify(state.maps.map((m) => [m.id, m.name, m.placement, m.outline]));
+    if (layoutChanged || nestKey !== this.lastNestKey) {
+      this.lastNestKey = nestKey;
+      this.drawNesting();
+    }
+
+    const projectedChanged = JSON.stringify(ms.projected) !== JSON.stringify(this.lastProjected);
     if (
       layoutChanged ||
+      projectedChanged ||
       !markersEqual(ms.markers, this.lastMarkers) ||
       !contentsEqual(ms.contents, this.lastContents) ||
       JSON.stringify(ms.trails) !== JSON.stringify(this.lastTrails) ||
@@ -516,6 +561,7 @@ export class CanvasEngine {
     ) {
       this.lastMarkers = ms.markers;
       this.lastContents = ms.contents;
+      this.lastProjected = ms.projected;
       this.lastTrails = ms.trails;
       this.lastTrailSigns = ms.trailSigns;
       this.drawPins();
@@ -586,6 +632,10 @@ export class CanvasEngine {
     this.lastFog = [];
     this.lastMarkers = [];
     this.lastContents = [];
+    this.lastProjected = [];
+    this.lastNestKey = '';
+    this.nestG.clear();
+    this.nestLabelsC.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.lastTrails = [];
     this.lastTrailSigns = [];
     this.lastImages = [];
@@ -1513,11 +1563,23 @@ export class CanvasEngine {
       fogByKey = new Map(this.lastFog.map((f) => [hexKey(f.q, f.r), f.state]));
     }
 
-    for (const content of this.lastContents) {
+    // Content of the maps nested under this one is drawn like our own, at
+    // the hex it projects to. Its footprint is in the home map's hexes, so
+    // an away item is treated as a single point here.
+    const entries: {
+      content: Content | ContentPlayerView;
+      at: HexCoord;
+      away: boolean;
+    }[] = [
+      ...this.lastContents.map((c) => ({ content: c, at: { q: c.q, r: c.r }, away: false })),
+      ...this.lastProjected.map((p) => ({ content: p.content, at: { q: p.q, r: p.r }, away: true })),
+    ];
+    for (const { content: item, at, away } of entries) {
+      const content = away ? { ...item, area: [] } : item;
       if (content.scaleVisibility < this.scaleLevel) continue;
       // A multi-hex region reads best labelled across the middle of its
       // footprint; single-hex content (and every pin) stays on its anchor.
-      const anchor = hexToPixel(this.layout, { q: content.q, r: content.r });
+      const anchor = hexToPixel(this.layout, at);
       const center =
         content.type === 'region' && content.area.length > 0
           ? this.footprintCentroid(contentCells(content))
@@ -2130,6 +2192,22 @@ export class CanvasEngine {
       if (!hex) return;
       const isDm = this.role === 'dm';
 
+      // Nested maps: while a child map is being aligned, a left drag moves
+      // it (right/middle drag or Space still pans the view).
+      if (ui.placing && isDm) {
+        const world = this.viewport.toWorld(e.global.x, e.global.y);
+        this.placeDrag = { start: { x: world.x, y: world.y }, x: ui.placing.x, y: ui.placing.y };
+        this.viewport.plugins.pause('drag');
+        return;
+      }
+      // Drawing this map's outline: a click (not a drag, which pans) drops a
+      // point. Decided on release, in `finish`.
+      if (ui.outlineDraft && isDm) {
+        this.outlineDown = { x: e.global.x, y: e.global.y };
+        this.panning = true;
+        return;
+      }
+
       // DM shift+drag with the select tool: rubber-band content selection.
       if (isDm && ui.tool === 'select' && e.shiftKey) {
         const world = this.viewport.toWorld(e.global.x, e.global.y);
@@ -2320,6 +2398,19 @@ export class CanvasEngine {
     });
 
     this.viewport.on('pointermove', (e) => {
+      this.pointerGlobal = { x: e.global.x, y: e.global.y };
+      if (this.placeDrag) {
+        const placing = useUi.getState().placing;
+        const world = this.viewport.toWorld(e.global.x, e.global.y);
+        if (placing) {
+          useUi.getState().set('placing', {
+            ...placing,
+            x: this.placeDrag.x + world.x - this.placeDrag.start.x,
+            y: this.placeDrag.y + world.y - this.placeDrag.start.y,
+          });
+        }
+        return;
+      }
       if (this.boxSelect) {
         const world = this.viewport.toWorld(e.global.x, e.global.y);
         this.boxSelect.end = { x: world.x, y: world.y };
@@ -2366,14 +2457,190 @@ export class CanvasEngine {
       }
     });
 
-    const finish = () => {
+    const finish = (e?: { global: { x: number; y: number } }) => {
+      // A tap never sends a pointermove, so take the release point itself.
+      if (e?.global) this.pointerGlobal = { x: e.global.x, y: e.global.y };
       this.panning = false;
+      if (this.placeDrag) {
+        this.placeDrag = null;
+        this.viewport.plugins.resume('drag');
+      }
+      if (this.outlineDown) {
+        const down = this.outlineDown;
+        this.outlineDown = null;
+        const draft = useUi.getState().outlineDraft;
+        const moved = Math.hypot(this.pointerGlobal.x - down.x, this.pointerGlobal.y - down.y);
+        if (draft && moved < 6) {
+          const world = this.viewport.toWorld(down.x, down.y);
+          useUi.getState().set('outlineDraft', {
+            ...draft,
+            points: [...draft.points, { x: Math.round(world.x), y: Math.round(world.y) }],
+          });
+        }
+      }
       if (this.stroke) this.endStroke();
       if (this.drag) this.endTokenDrag();
       if (this.boxSelect) this.endBoxSelect();
     };
     this.viewport.on('pointerup', finish);
     this.viewport.on('pointerupoutside', finish);
+
+    // Shift+wheel sizes the child map being aligned, about the pointer. The
+    // listener sits on the host in the capture phase so it runs before
+    // pixi-viewport's own wheel zoom on the canvas.
+    this.host.addEventListener(
+      'wheel',
+      (e) => {
+        if (!e.shiftKey || !useUi.getState().placing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const rect = this.host.getBoundingClientRect();
+        const world = this.viewport.toWorld(e.clientX - rect.left, e.clientY - rect.top);
+        // Shift turns a vertical wheel into a horizontal one in some browsers.
+        const delta = e.deltaY || e.deltaX;
+        this.scalePlacing(Math.exp(-delta * 0.0015), { x: world.x, y: world.y });
+      },
+      { capture: true, passive: false },
+    );
+  }
+
+  // -- nested maps -----------------------------------------------------------
+
+  /** Resize the child map being aligned, keeping `pivot` (world) fixed under it. */
+  private scalePlacing(factor: number, pivot: { x: number; y: number }): void {
+    const placing = useUi.getState().placing;
+    if (!placing || !Number.isFinite(factor) || factor <= 0) return;
+    const scale = Math.min(10000, Math.max(0.0001, placing.scale * factor));
+    const f = scale / placing.scale;
+    useUi.getState().set('placing', {
+      ...placing,
+      scale,
+      x: pivot.x - (pivot.x - placing.x) * f,
+      y: pivot.y - (pivot.y - placing.y) * f,
+    });
+  }
+
+  /** Mirror `ui.placing` into the overlay: the child's images, see-through, over this map. */
+  private async syncPlacing(): Promise<void> {
+    const placing = useUi.getState().placing;
+    if (!placing) {
+      this.placeKey = '';
+      this.placeSprites.clear();
+      this.placeC.removeChildren().forEach((c) => c.destroy({ children: true }));
+      this.placeOutlineG = new Graphics();
+      return;
+    }
+    const key = placing.childId + '|' + placing.layers.map((l) => l.id).join(',');
+    if (key !== this.placeKey) {
+      this.placeKey = key;
+      this.placeSprites.clear();
+      this.placeC.removeChildren().forEach((c) => c.destroy({ children: true }));
+      this.placeOutlineG = new Graphics();
+      for (const layer of [...placing.layers].sort((a, b) => a.z - b.z)) {
+        if (!layer.visible) continue;
+        try {
+          const texture = await Assets.load(layer.path);
+          if (this.destroyed || this.placeKey !== key) return;
+          const sprite = new Sprite(texture);
+          sprite.position.set(layer.x, layer.y);
+          sprite.scale.set(layer.scale);
+          this.placeSprites.set(layer.id, sprite);
+          this.placeC.addChild(sprite);
+        } catch {
+          continue;
+        }
+      }
+      this.placeC.addChild(this.placeOutlineG);
+    }
+    const now = useUi.getState().placing;
+    if (!now || now.childId !== placing.childId) return;
+    if (now.fresh) {
+      // First placement: put the middle of the child under the middle of the
+      // view, so there is something to grab.
+      const b = this.placeC.getLocalBounds();
+      const c = this.viewport.center;
+      useUi.getState().set('placing', {
+        ...now,
+        fresh: false,
+        x: c.x - (b.x + b.width / 2) * now.scale,
+        y: c.y - (b.y + b.height / 2) * now.scale,
+      });
+      return;
+    }
+    this.placeC.position.set(now.x, now.y);
+    this.placeC.scale.set(now.scale);
+    for (const sprite of this.placeSprites.values()) sprite.alpha = now.opacity;
+    const g = this.placeOutlineG;
+    g.clear();
+    const b = this.placeC.getLocalBounds();
+    const w = 2 / (now.scale * this.viewport.scale.x);
+    if (now.outline.length >= 3) {
+      g.poly(now.outline.flatMap((p) => [p.x, p.y])).stroke({ color: 0xe0b860, width: w, alpha: 0.95 });
+    } else if (b.width > 0) {
+      g.rect(b.x, b.y, b.width, b.height).stroke({ color: 0xe0b860, width: w, alpha: 0.8 });
+    }
+  }
+
+  /**
+   * This map's outline (everything outside it is margin, dimmed), the
+   * outlines of the maps nested under it, and the outline being drawn.
+   */
+  private drawNesting(): void {
+    const g = this.nestG;
+    g.clear();
+    this.nestLabelsC.removeChildren().forEach((c) => c.destroy({ children: true }));
+    const state = useSession.getState().state;
+    const map = this.lastMap;
+    if (!state || !map || !this.layout) return;
+    const size = this.layout.size;
+    const draft = useUi.getState().outlineDraft;
+    const drafting = draft && draft.mapId === map.id ? draft.points : null;
+    const own = drafting ?? map.outline;
+
+    if (own.length >= 3) {
+      const flat = own.flatMap((p) => [p.x, p.y]);
+      const xs = own.map((p) => p.x);
+      const ys = own.map((p) => p.y);
+      const pad = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * 4 + size * 400;
+      g.rect(Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + pad * 2, Math.max(...ys) - Math.min(...ys) + pad * 2)
+        .fill({ color: 0x0b0d10, alpha: drafting ? 0.4 : 0.62 })
+        .poly(flat)
+        .cut();
+      g.poly(flat).stroke({ color: 0xe0b860, width: size * 0.12, alpha: 0.9 });
+    }
+    if (drafting) {
+      if (drafting.length >= 2 && drafting.length < 3) {
+        g.moveTo(drafting[0]!.x, drafting[0]!.y).lineTo(drafting[1]!.x, drafting[1]!.y).stroke({ color: 0xe0b860, width: size * 0.12 });
+      }
+      for (const p of drafting) g.circle(p.x, p.y, size * 0.22).fill({ color: 0xe0b860 });
+    }
+
+    // Child maps: where each one lies on this map.
+    const maps = new Map(state.maps.map((m) => [m.id, m]));
+    for (const child of state.maps) {
+      if (child.id === map.id || !child.placement) continue;
+      if (child.id === useUi.getState().placing?.childId) continue;
+      const outline = projectedOutline(maps, child.id, map.id);
+      if (outline.length < 3) continue;
+      const flat = outline.flatMap((p) => [p.x, p.y]);
+      g.poly(flat).fill({ color: 0x7fd0c0, alpha: 0.05 }).stroke({ color: 0x7fd0c0, width: size * 0.1, alpha: 0.75 });
+      const top = outline.reduce((a, b) => (b.y < a.y ? b : a));
+      const label = new Text({
+        text: child.name,
+        style: {
+          fontFamily: 'Georgia, "Times New Roman", serif',
+          fontStyle: 'italic',
+          fontSize: PIN_BASE_FONT,
+          fill: 0xbfe9df,
+          stroke: { color: 0x10201c, width: PIN_BASE_FONT * 0.16 },
+        },
+        resolution: 3,
+      });
+      label.anchor.set(0.5, 1);
+      label.scale.set((size * 0.9) / PIN_BASE_FONT);
+      label.position.set(top.x, top.y - size * 0.3);
+      this.nestLabelsC.addChild(label);
+    }
   }
 
   /** Resolve the rubber band into a bulk content selection. */

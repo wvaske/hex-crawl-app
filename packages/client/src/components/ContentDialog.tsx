@@ -34,12 +34,19 @@ export function ContentDialog() {
   const state = useSession((s) => s.state);
   const map = activeMap(state);
 
+  // The item may live on a more detailed map nested under this one (it is
+  // shown here by projection). It is still the one record: saving writes its
+  // home map and hex, which the dialog must not replace with this map's.
   const existing =
     editingId && state?.mapState
-      ? (state.mapState.contents.find((c) => c.id === editingId && isFullContent(c)) as
-          | Content
-          | undefined)
+      ? ([...state.mapState.contents, ...state.mapState.projected.map((p) => p.content)].find(
+          (c) => c.id === editingId && isFullContent(c),
+        ) as Content | undefined)
       : undefined;
+  const awayMap =
+    existing && map && existing.mapId !== map.id
+      ? (state?.maps.find((m) => m.id === existing.mapId) ?? null)
+      : null;
 
   const [title, setTitle] = useState(existing?.title ?? '');
   const [type, setType] = useState<ContentType>(existing?.type ?? 'landmark');
@@ -93,10 +100,21 @@ export function ContentDialog() {
   // Painting hands the map over to the DM: the modal would swallow the
   // clicks, so it collapses to a floating bar until they're done. The
   // component stays mounted, so the rest of the draft survives untouched.
-  const startPaint = () => setUi('areaPaint', { cells: area, target: { kind: 'area' } });
+  // Hexes are painted on the item's own map: this map's grid is a different one.
+  const paintHere = (): boolean => {
+    if (!awayMap) return true;
+    useSession.getState().pushToast({
+      kind: 'info',
+      title: 'Paint on its own map',
+      text: `This item lives on the ${awayMap.name} map. Open that map to paint its hexes.`,
+    });
+    return false;
+  };
+  const startPaint = () => paintHere() && setUi('areaPaint', { cells: area, target: { kind: 'area' } });
   const startObservePaint = () =>
-    setUi('areaPaint', { cells: observeFrom, target: { kind: 'observe' } });
+    paintHere() && setUi('areaPaint', { cells: observeFrom, target: { kind: 'observe' } });
   const startCluePaint = (index: number) =>
+    paintHere() &&
     setUi('areaPaint', { cells: clues[index]?.observeFrom ?? [], target: { kind: 'clue', index } });
 
   if (!map) return null;
@@ -129,17 +147,18 @@ export function ContentDialog() {
     );
   }
 
+  const anchor = awayMap && existing ? { q: existing.q, r: existing.r } : hex;
   const save = () => {
     if (!title.trim()) return;
     send({
       kind: 'content.upsert',
       content: {
         id: existing?.id ?? null,
-        mapId: map.id,
-        q: hex.q,
-        r: hex.r,
+        mapId: awayMap && existing ? existing.mapId : map.id,
+        q: anchor.q,
+        r: anchor.r,
         // The anchor is always a member; only the extra hexes travel here.
-        area: area.filter((c) => !(c.q === hex.q && c.r === hex.r)),
+        area: area.filter((c) => !(c.q === anchor.q && c.r === anchor.r)),
         type,
         title: title.trim(),
         dmNotes,
@@ -171,7 +190,11 @@ export function ContentDialog() {
 
   return (
     <Dialog
-      title={`${existing ? 'Edit' : 'New'} content — hex ${hex.q}, ${hex.r}`}
+      title={
+        awayMap
+          ? `Edit content — on the ${awayMap.name} map`
+          : `${existing ? 'Edit' : 'New'} content — hex ${hex.q}, ${hex.r}`
+      }
       onClose={close}
       wide
     >

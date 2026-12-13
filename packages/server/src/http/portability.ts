@@ -268,6 +268,24 @@ export interface ImportResult {
  * `db.tableColumns` (not a `PRAGMA` query) so this works on every backend and
  * stays safe to call inside the import transaction.
  */
+/**
+ * A nested map names its parent by id inside the `nesting` JSON; point it at
+ * the imported parent, or detach it when that map did not come along.
+ */
+function remapNesting(raw: unknown, mapMap: Map<string, string>): string {
+  let nesting: { placement?: { parentId?: unknown } | null; outline?: unknown } = {};
+  try {
+    nesting = typeof raw === 'string' ? (JSON.parse(raw) ?? {}) : {};
+  } catch {
+    return '{}';
+  }
+  const parent = nesting.placement ? mapMap.get(String(nesting.placement.parentId ?? '')) : undefined;
+  return JSON.stringify({
+    ...nesting,
+    placement: nesting.placement && parent ? { ...nesting.placement, parentId: parent } : null,
+  });
+}
+
 function insertRows(db: DB, table: string, rows: Row[]): number {
   if (!rows.length) return 0;
   const cols = db.tableColumns(table);
@@ -420,7 +438,7 @@ export function importCampaign(
       'map',
       keep(data.maps, (row) => {
         const id = mapMap.get(str(row.id) ?? '');
-        return id ? { ...row, id, campaign_id: campaignId } : null;
+        return id ? { ...row, id, campaign_id: campaignId, nesting: remapNesting(row.nesting, mapMap) } : null;
       }),
     );
     counts.image_layer = insertRows(db, 'image_layer', images);

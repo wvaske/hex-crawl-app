@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { EdgeDifficulty, FogState, HexCoord, LogEntry, TerrainId } from '@hexcrawl/shared';
+import type { EdgeDifficulty, FogState, HexCoord, ImageLayer, LogEntry, TerrainId } from '@hexcrawl/shared';
 
 export type Tool =
   | 'select'
@@ -115,6 +115,27 @@ interface UiStore {
    * same hex fire again.
    */
   focusRequest: { q: number; r: number; nonce: number } | null;
+  /**
+   * Nested maps: a child map being dragged and sized over its parent (the
+   * viewed map). Nothing is sent until the bar's Save. `fresh` asks the
+   * engine to drop the child in the middle of the view first.
+   */
+  placing: {
+    childId: string;
+    parentId: string;
+    x: number;
+    y: number;
+    scale: number;
+    opacity: number;
+    fresh: boolean;
+    /** The child's image layers and outline, in its own world pixels. */
+    layers: ImageLayer[];
+    outline: { x: number; y: number }[];
+  } | null;
+  /** Ask the engine to resize the child being placed about the view centre. */
+  placeScaleBy: number | null;
+  /** Nested maps: the outline of the viewed map being drawn, point by point. */
+  outlineDraft: { mapId: string; points: { x: number; y: number }[] } | null;
   /** Select a token: its hex opens the Information panel and the map flies to it. */
   focusToken(token: { id: string; q: number; r: number }): void;
   /**
@@ -340,6 +361,9 @@ export const useUi = create<UiStore>((set) => ({
   travelToTokenId: null,
   routeDraft: null,
   focusRequest: null,
+  placing: null,
+  placeScaleBy: null,
+  outlineDraft: null,
   routePreview: null,
   senseHighlight: null,
   encounterDialogEntry: null,

@@ -151,7 +151,8 @@ function parseRoute(raw: unknown): { q: number; r: number }[] {
 
 import { contentCoversHex, journeyMph as journeyMphRule } from '@hexcrawl/shared';
 import type { JournalEntry, MoverSummary } from '@hexcrawl/shared';
-import { JournalEntrySchema } from '@hexcrawl/shared';
+import { JournalEntrySchema, MapNestingSchema, projectContents } from '@hexcrawl/shared';
+import type { Projected } from '@hexcrawl/shared';
 import { routeMinutesLeft, travellerMode } from '../engine/travellers.js';
 /** Stored journal column → entries; anything malformed is an empty journal. */
 function parseJournal(raw: unknown): JournalEntry[] {
@@ -300,6 +301,7 @@ export class CampaignRuntime {
         inheritedFields: (safeJson(m.inherited_fields as string, []) as unknown[]).filter(
           (f): f is string => typeof f === 'string',
         ),
+        ...MapNestingSchema.parse(safeJson((m.nesting as string | undefined) ?? '{}')),
       };
       this.maps.set(info.id, info);
       this.mapStates.set(info.id, this.loadMapRuntime(info.id));
@@ -590,12 +592,26 @@ export class CampaignRuntime {
       tokens: [...rt.tokens.values()],
       markers: [...rt.markers.values()],
       contents: [...rt.contents.values()],
+      projected: this.projectedContents(mapId),
       pendingMoves: [...rt.pendingMoves.values()],
       trails: [...rt.trails.values()],
       trailSigns: [],
       visits: [...rt.visits.values()],
       searchAttempts: [...rt.searchAttempts.values()],
     };
+  }
+
+  /**
+   * Labelled content of the maps nested under `mapId`, placed on it. With
+   * `frozen`, a map in prep mode contributes its frozen contents instead, so
+   * the overview cannot leak what the paused region map is hiding.
+   */
+  projectedContents(mapId: string, frozen = false): Projected<Content>[] {
+    return projectContents(this.maps, mapId, (id) =>
+      (frozen ? this.frozenPlayerMaps.get(id)?.contents : undefined) ??
+      this.mapStates.get(id)?.contents.values() ??
+      [],
+    );
   }
 
   /** A map's image layers, bottom to top (was `ORDER BY z` in SQL). */
@@ -814,7 +830,10 @@ export class CampaignRuntime {
     const mapId = full.campaign.activeMapId;
     if (!mapId || !full.mapState) return full;
     const frozen = this.frozenPlayerMaps.get(mapId);
-    if (!frozen) return full;
+    // A map without a freeze of its own can still show frozen children.
+    if (!frozen) {
+      return { ...full, mapState: { ...full.mapState, projected: this.projectedContents(mapId, true) } };
+    }
     // Frozen DM markers, then every live player note (live wins by id, so an
     // edit lands and a delete removes the frozen copy).
     const markers = new Map(frozen.markers.filter((m) => !m.playerPlaced).map((m) => [m.id, m]));
@@ -828,6 +847,7 @@ export class CampaignRuntime {
         edges: frozen.edges,
         markers: [...markers.values()],
         contents: frozen.contents,
+        projected: this.projectedContents(mapId, true),
         trails: frozen.trails,
       },
     };
@@ -1201,8 +1221,8 @@ export class CampaignRuntime {
       .prepare(
         `INSERT INTO map (id, campaign_id, name, orientation, hex_size, origin_x, origin_y, grid_style,
           sight_radius, fog_mode, fog_decay, move_mode, miles_per_hex, encounter_check, sort_order, move_approval,
-          inherited_fields, route_explored)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          inherited_fields, route_explored, nesting)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         info.id,
@@ -1223,6 +1243,7 @@ export class CampaignRuntime {
         info.moveApproval ? 1 : 0,
         JSON.stringify(info.inheritedFields),
         info.routeExplored ? 1 : 0,
+        JSON.stringify({ placement: info.placement, outline: info.outline }),
       );
   }
 
@@ -1241,7 +1262,7 @@ export class CampaignRuntime {
       .prepare(
         `UPDATE map SET name=?, orientation=?, hex_size=?, origin_x=?, origin_y=?, grid_style=?,
           sight_radius=?, fog_mode=?, fog_decay=?, move_mode=?, miles_per_hex=?, encounter_check=?, sort_order=?, move_approval=?,
-          inherited_fields=?, route_explored=?
+          inherited_fields=?, route_explored=?, nesting=?
          WHERE id=?`,
       )
       .run(
@@ -1261,6 +1282,7 @@ export class CampaignRuntime {
         updated.moveApproval ? 1 : 0,
         JSON.stringify(updated.inheritedFields),
         updated.routeExplored ? 1 : 0,
+        JSON.stringify({ placement: updated.placement, outline: updated.outline }),
         mapId,
       );
     return updated;
@@ -1339,6 +1361,10 @@ export class CampaignRuntime {
     }
     this.maps.delete(mapId);
     this.mapStates.delete(mapId);
+    // Maps that were nested under it become top-level again.
+    for (const child of [...this.maps.values()]) {
+      if (child.placement?.parentId === mapId) this.updateMap(child.id, { placement: null });
+    }
     this.db.prepare('DELETE FROM map WHERE id = ?').run(mapId);
     if (this.campaign.activeMapId === mapId) {
       const next = [...this.maps.keys()][0] ?? null;

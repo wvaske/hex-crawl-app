@@ -145,6 +145,7 @@ function fullState(): CampaignState {
     characters: [scout],
     maps: [],
     mapState: {
+      projected: [],
       imageLayers: [
         {
           id: 'il1',

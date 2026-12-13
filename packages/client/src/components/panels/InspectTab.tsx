@@ -15,6 +15,10 @@ import {
   distanceToContent,
   gateOpensPassively,
   hexDistance,
+  hexToPixel,
+  mapLayout,
+  pointInOutline,
+  projectedOutline,
   isFullContent,
   clueObserveSet,
   describeGate,
@@ -34,6 +38,7 @@ import { useRollOptions } from '../../stores/roll.js';
 import { activeMap, useSession } from '../../stores/session.js';
 import { useUi } from '../../stores/ui.js';
 import { send } from '../../ws.js';
+import { viewMap } from '../../viewMap.js';
 import { Button, EmptyNote, Section, cx, Lbl } from '../../ui/kit.js';
 import { stickerName, stickerUrl } from '../../stickers.js';
 import { TokenRow } from './TokensTab.js';
@@ -70,6 +75,16 @@ export function InspectTab() {
   // A multi-hex region belongs to every hex of its footprint, not just the
   // anchor — inspecting any of its hexes shows it (issue #69).
   const contents = ms.contents.filter((c) => contentCoversHex(c, hex));
+  // Nested maps: content of a more detailed map that lands on this hex, and
+  // the detailed maps this hex lies inside.
+  const away = ms.projected.filter((p) => p.q === hex.q && p.r === hex.r);
+  const mapIndex = new Map(state.maps.map((m) => [m.id, m]));
+  const here = hexToPixel(mapLayout(map), hex);
+  const childMaps = state.maps.filter((m) => {
+    if (m.id === map.id || !m.placement) return false;
+    const outline = projectedOutline(mapIndex, m.id, map.id);
+    return outline.length >= 3 && pointInOutline(outline, here);
+  });
   // Terrain difficulty on this hex's edges, named by compass bearing.
   const edgeNotes = edgesAround(indexEdges(ms.edges), hex).map((e) => ({
     ...e,
@@ -278,7 +293,22 @@ export function InspectTab() {
           ) : undefined
         }
       >
-        {contents.length === 0 && (
+        {childMaps.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mb-2">
+            {childMaps.map((m) => (
+              <Button
+                key={m.id}
+                size="sm"
+                variant="ghost"
+                onClick={() => viewMap(m.id)}
+                title="This hex is covered by a more detailed map; open it in this tab"
+              >
+                🗺️ Open {m.name}
+              </Button>
+            ))}
+          </div>
+        )}
+        {contents.length === 0 && away.length === 0 && (
           <EmptyNote>{isDm ? 'Nothing here yet.' : 'Nothing you know of here.'}</EmptyNote>
         )}
         <div className="space-y-2">
@@ -289,6 +319,9 @@ export function InspectTab() {
               <PlayerContentCard key={c.id} content={c} />
             ),
           )}
+          {away.map((p) => (
+            <AwayContentCard key={p.content.id} content={p.content} mapName={p.mapName} />
+          ))}
         </div>
       </Section>
 
@@ -1169,6 +1202,70 @@ function RollsHereSection({ mapId, hex }: { mapId: string; hex: { q: number; r: 
         })}
       </ul>
     </Section>
+  );
+}
+
+/**
+ * Content that lives on a more detailed map nested under this one. It is the
+ * same record, so Edit changes it everywhere; its hexes are the home map's,
+ * so moving and painting it happen there.
+ */
+function AwayContentCard({
+  content,
+  mapName,
+}: {
+  content: Content | ContentPlayerView;
+  mapName: string;
+}) {
+  const setUi = useUi((s) => s.set);
+  const origin = (
+    <button
+      className="mt-1.5 text-[0.6875rem] text-arcane-500 hover:text-ink-100 cursor-pointer"
+      onClick={() => viewMap(content.mapId)}
+      title="This item lives on a more detailed map. Open that map in this tab."
+    >
+      On the {mapName} map ↗
+    </button>
+  );
+  if (!isFullContent(content)) {
+    return (
+      <div>
+        <PlayerContentCard content={{ ...content, area: [] }} />
+        {origin}
+      </div>
+    );
+  }
+  return (
+    <div className="bg-ink-850 border border-ink-700 rounded-lg p-2.5">
+      <div className="flex items-center gap-2">
+        <span>{content.glyph || CONTENT_TYPE_GLYPHS[content.type]}</span>
+        <span className="font-medium text-sm text-ink-100 truncate flex-1">{content.title}</span>
+        <button
+          className="text-xs text-ink-400 hover:text-ink-100 cursor-pointer"
+          title={`Edit this item. It is the same one the ${mapName} map shows.`}
+          onClick={() => {
+            setUi('contentDialogHex', { q: content.q, r: content.r });
+            setUi('editingContentId', content.id);
+          }}
+        >
+          Edit
+        </button>
+      </div>
+      {content.dmNotes && (
+        <p className="text-xs text-ink-300 mt-1.5 whitespace-pre-wrap">{content.dmNotes}</p>
+      )}
+      {content.clues.length > 0 && (
+        <ul className="mt-2 space-y-1.5">
+          {content.clues.map((clue) => (
+            <li key={clue.id} className="text-xs border-t border-ink-700 pt-1.5">
+              <p className="text-ink-200">{clue.text}</p>
+              <p className="text-ink-400 mt-0.5">{describeGate(clue.gate)}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {origin}
+    </div>
   );
 }
 

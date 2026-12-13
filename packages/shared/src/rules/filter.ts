@@ -101,6 +101,14 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
             .filter(isFullContent)
             .map((c) => contentPlayerView(c, viewer.characterId, full))
             .filter((v): v is ContentPlayerView => v !== null),
+          // A nested map's content follows the rule of its home map: the
+          // overview shows a place only to a player who could see its pin
+          // there (found it, or it is common knowledge).
+          projected: mapState.projected.flatMap((p) => {
+            if (!isFullContent(p.content)) return [];
+            const view = contentPlayerView(p.content, viewer.characterId, full);
+            return view ? [{ ...p, content: view }] : [];
+          }),
           pendingMoves: mapState.pendingMoves,
           // Track definitions never reach players (only discovered signs do),
           // but a road is terrain: players get the stretch on hexes they know.

@@ -549,6 +549,47 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   titles on the map; members may override `travelMode`/`pace`). Re-run after
   editing the roster.
 
+## Nested maps (step 1: placement, outline, projected content)
+
+- **Content lives on one map and is never copied.** A child map records where
+  it sits on its parent in `MapInfo.placement` (`{parentId, x, y, scale}`:
+  child world pixels × scale + offset = parent world pixels) and which part
+  of its rectangle is really the map in `MapInfo.outline` (a world-pixel
+  polygon; fewer than 3 points = the whole image). Both are stored together
+  in the map row's `nesting` JSON column and set with `map.nest` (cycles
+  refused; deleting a parent detaches its children; campaign import remaps
+  `parentId`). All the geometry is pure and unit-tested in
+  `shared/rules/nesting.ts`; placements compose up the tree
+  (`transformToAncestor`).
+- **A parent shows its descendants' `showLabel` content through
+  `mapState.projected`** (`runtime.projectedContents`, built in `mapState()`):
+  `{q, r, mapName, content}` where `q/r` is the hex on the VIEWED map and
+  `content` is the home map's record, untouched. Never merge these into
+  `mapState.contents`: everything that reads `contents` (knowledge, senses,
+  Inspect, region tools) assumes this map's hexes. Editing sends
+  `content.upsert` with the record's own `mapId`/`q`/`r` — `ContentDialog`
+  switches to that when `existing.mapId` is not the viewed map, and refuses
+  hex painting there because the grids differ.
+- **Players** get a projected item only when `contentPlayerView` would show
+  it on its home map (the filter's `projected` branch), and prep mode
+  projects from each child's frozen contents (`projectedContents(id, true)`
+  in `applyPlayerFreeze`). New per-map player data that should surface on a
+  parent needs both.
+- **Client.** The engine draws projected items through the ordinary pin loop
+  (as single points: their `area` is in the home map's hexes), the outline
+  mask and child outlines in `nestG` (`drawNesting`), and the alignment
+  overlay in `placeC` (`syncPlacing`). Aligning is `ui.placing`: the map
+  manager's Nesting section opens the parent with the child's image layers
+  (from the DM-only `/map-thumbs` endpoint, since a snapshot only carries the
+  viewed map's layers) laid over it; a left drag moves it, Shift+wheel or the
+  bar sizes it (`ui.placeScaleBy` is a request the engine answers, like
+  `focusRequest`), and nothing is sent until Save. Drawing an outline is
+  `ui.outlineDraft`; a point is added on release only if the pointer did not
+  travel, so a drag still pans.
+- Not built yet: derived borders between sibling maps and click-through,
+  cross-map routes, projected tokens/fog on parents, rotation in a placement,
+  and a tool to merge existing duplicate items.
+
 ## Logins and keeping a seat (first slice of #163)
 
 - **A login owns seats; it is never a role.** Every auth check still resolves

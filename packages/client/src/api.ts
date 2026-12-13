@@ -92,6 +92,8 @@ export interface MapThumb {
   /** Path of the first visible image layer, or null. */
   image: string | null;
   hexCount: number;
+  /** Every image layer of the map, for overlaying it on its parent. */
+  layers: import('@hexcrawl/shared').ImageLayer[];
 }
 
 /** DM only: per-map summaries for the map manager (maps you aren't viewing). */
