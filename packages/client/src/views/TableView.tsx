@@ -17,6 +17,7 @@ import { PinActions } from '../components/PinActions.js';
 import { LocationDialog } from '../components/LocationDialog.js';
 import { EncounterDialog } from '../components/EncounterDialog.js';
 import { MapManagerDialog } from '../components/MapManagerDialog.js';
+import { TokenManagerWindow } from '../components/TokenManagerWindow.js';
 import { RegionManagerDialog } from '../components/RegionManagerDialog.js';
 import { TravelToDialog } from '../components/TravelToDialog.js';
 
@@ -30,6 +31,7 @@ export function TableView({ campaignId }: { campaignId: string }) {
   const locationDialogContentId = useUi((s) => s.locationDialogContentId);
   const encounterDialogEntry = useUi((s) => s.encounterDialogEntry);
   const mapManagerOpen = useUi((s) => s.mapManagerOpen);
+  const tokenManagerOpen = useUi((s) => s.tokenManager !== null);
   const regionManagerOpen = useUi((s) => s.regionManagerOpen);
   const travelToTokenId = useUi((s) => s.travelToTokenId);
 
@@ -220,6 +222,7 @@ export function TableView({ campaignId }: { campaignId: string }) {
         )}
         <Toasts />
       </div>
+      {tokenManagerOpen && role === 'dm' && <TokenManagerWindow />}
       {contentDialogHex && <ContentDialog />}
       {locationDialogContentId && <LocationDialog campaignId={campaignId} />}
       {encounterDialogEntry && role === 'dm' && <EncounterDialog />}

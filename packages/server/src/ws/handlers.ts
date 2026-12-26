@@ -199,6 +199,28 @@ function commanderOf(ctx: Ctx, token: Token): GroupController | null {
   return groupControlFor(group, ctx.seat.characterId);
 }
 
+/** The part of `from` that a patch is about to overwrite. */
+function pickKeys<T extends object>(from: T, patch: Partial<T>): Partial<T> {
+  return Object.fromEntries(
+    (Object.keys(patch) as (keyof T)[]).map((k) => [k, from[k]]),
+  ) as Partial<T>;
+}
+
+/**
+ * A token edit, completed. Looping a journey that was planned before
+ * waypoints were kept (or sent over the integration API as a bare route)
+ * makes it an out-and-back patrol between where it stands and where the
+ * route ends.
+ */
+function tokenPatch(token: Token, edit: Partial<Token>): Partial<Token> {
+  const patch: Partial<Token> = { ...edit };
+  if (patch.loop && !token.waypoints.length && token.route.length) {
+    const end = token.route[token.route.length - 1]!;
+    patch.waypoints = [{ q: token.q, r: token.r }, { q: end.q, r: end.r }];
+  }
+  return patch;
+}
+
 /** A DM-only log line naming the character who gave a mover its orders. */
 function logOrders(ctx: Ctx, token: Token, what: string): void {
   const who = ctx.seat.characterId ? ctx.runtime.characters.get(ctx.seat.characterId)?.name : null;
@@ -470,14 +492,7 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
         );
       }
     }
-    const patch: Partial<Token> = { ...cmd.patch };
-    // Looping a journey that was planned before waypoints were kept (or sent
-    // over the integration API as a bare route): make it an out-and-back
-    // patrol between where it stands and where the route ends.
-    if (patch.loop && !token.waypoints.length && token.route.length) {
-      const end = token.route[token.route.length - 1]!;
-      patch.waypoints = [{ q: token.q, r: token.r }, { q: end.q, r: end.r }];
-    }
+    const patch = tokenPatch(token, cmd.patch);
     ctx.runtime.updateToken(token.mapId, cmd.tokenId, patch);
     if (commander) {
       if (cmd.patch.pace !== undefined) {
@@ -485,6 +500,64 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       }
       if (cmd.patch.loop !== undefined) logOrders(ctx, token, cmd.patch.loop ? 'patrol the route' : 'stop patrolling');
     }
+  }) as Handler,
+
+  'group.update': ((cmd: Extract<ClientCommand, { kind: 'group.update' }>, ctx: Ctx) => {
+    requireDm(ctx);
+    const rt = ctx.runtime;
+    const group = rt.campaign.settings.retinues.find((g) => g.id === cmd.groupId);
+    if (!group) throw new Error('Group not found');
+    const g = cmd.group ?? {};
+    // What a member copies from its group follows the group; what it inherits
+    // when unset (mode, pace) goes back to inheriting.
+    const shared: Partial<Token> = { ...cmd.members };
+    if (g.color !== undefined) shared.color = g.color;
+    if (g.icon !== undefined) shared.icon = g.icon;
+    if (g.glyph !== undefined) shared.glyph = g.glyph;
+    if (g.travelMode !== undefined) shared.travelMode = null;
+    if (g.pace !== undefined) shared.pace = null;
+
+    if (cmd.group) {
+      rt.updateCampaign({
+        settings: {
+          retinues: rt.campaign.settings.retinues.map((x) =>
+            x.id === group.id ? { ...x, ...g } : x,
+          ),
+        },
+      });
+    }
+    const before: { id: string; prev: Partial<Token> }[] = [];
+    if (Object.keys(shared).length > 0) {
+      for (const state of rt.mapStates.values()) {
+        for (const token of [...state.tokens.values()]) {
+          if (token.retinueId !== group.id) continue;
+          const patch = tokenPatch(token, shared);
+          before.push({ id: token.id, prev: pickKeys(token, patch) });
+          rt.updateToken(token.mapId, token.id, patch);
+        }
+      }
+    }
+    const groupBefore = pickKeys(group, g);
+    rt.pushUndo({
+      at: Date.now(),
+      kind: 'group.update',
+      description: `edit to ${group.name}${before.length ? ` (${before.length} token${before.length === 1 ? '' : 's'})` : ''}`,
+      run: (runtime) => {
+        if (cmd.group) {
+          runtime.updateCampaign({
+            settings: {
+              retinues: runtime.campaign.settings.retinues.map((x) =>
+                x.id === group.id ? { ...x, ...groupBefore } : x,
+              ),
+            },
+          });
+        }
+        for (const { id, prev } of before) {
+          const now = runtime.findToken(id);
+          if (now) runtime.updateToken(now.mapId, id, prev);
+        }
+      },
+    });
   }) as Handler,
 
   'token.move': ((cmd: Extract<ClientCommand, { kind: 'token.move' }>, ctx: Ctx) => {
