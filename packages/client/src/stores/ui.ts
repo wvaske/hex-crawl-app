@@ -34,6 +34,15 @@ export type PanelId = BuiltinPanelId | `plugin:${string}`;
 export type AreaPaintTarget =
   { kind: 'area' } | { kind: 'observe' } | { kind: 'clue'; index: number };
 
+/** What the token manager's right-hand side is showing. */
+export type TokenManagerView =
+  | { kind: 'party' }
+  | { kind: 'loose' }
+  | { kind: 'group'; id: string }
+  | { kind: 'token'; id: string }
+  | { kind: 'newToken'; groupId: string | null }
+  | { kind: 'newGroup' };
+
 interface UiStore {
   tool: Tool;
   paintTerrain: TerrainId | null; // null = eraser
@@ -58,6 +67,11 @@ interface UiStore {
   locationDialogContentId: string | null;
   /** DM map manager dialog (opened from the top bar or Build → Maps). */
   mapManagerOpen: boolean;
+  /**
+   * DM token manager window: what it shows, or null when closed. Only its
+   * own ✕ closes it. While it is open, map clicks leave the side panel alone.
+   */
+  tokenManager: TokenManagerView | null;
   /** Which side pop-out panel is open (null = none). */
   openPanel: PanelId | null;
   /**
@@ -106,9 +120,10 @@ interface UiStore {
   /**
    * A journey being planned for a mover: map clicks add waypoints. With
    * `send`, the first click is the destination and goes straight out (a
-   * player who may send a group but not route it).
+   * player who may send a group but not route it). With `groupId`, Done gives
+   * the journey to every member of the group, not just `tokenId`.
    */
-  routeDraft: { tokenId: string; waypoints: HexCoord[]; send?: boolean } | null;
+  routeDraft: { tokenId: string; waypoints: HexCoord[]; send?: boolean; groupId?: string } | null;
   /**
    * Ask the engine to pan and zoom to a hex (a sidebar row was clicked). The
    * engine consumes it and clears it; `nonce` makes repeated clicks on the
@@ -132,8 +147,8 @@ interface UiStore {
     layers: ImageLayer[];
     outline: { x: number; y: number }[];
   } | null;
-  /** Centre (and select) this hex once the named map is the one on screen. */
-  pendingFocus: { mapId: string; q: number; r: number } | null;
+  /** Centre (and select) this hex, or this token, once the named map is the one on screen. */
+  pendingFocus: { mapId: string; q: number; r: number; tokenId?: string } | null;
   /** Ask the engine to resize the child being placed about the view centre. */
   placeScaleBy: number | null;
   /** Nested maps: the outline of the viewed map being drawn, point by point. */
@@ -143,7 +158,10 @@ interface UiStore {
     /** Points added by each stroke or click, so Undo takes back a whole one. */
     strokes?: number[];
   } | null;
-  /** Select a token: its hex opens the Information panel and the map flies to it. */
+  /**
+   * Select a token and fly the map to it. The open panel stays put, so a DM
+   * can work down a list; see `showToken` for a token on another map.
+   */
   focusToken(token: { id: string; q: number; r: number }): void;
   /**
    * Route preview while a token is being dragged or sent (issue #130): the
@@ -352,6 +370,7 @@ export const useUi = create<UiStore>((set) => ({
   editingContentId: null,
   locationDialogContentId: null,
   mapManagerOpen: false,
+  tokenManager: null,
   openPanel: 'information',
   pinnedPanel: initialPinnedPanel(),
   pinnedWidth: initialPinnedWidth(),
@@ -401,13 +420,12 @@ export const useUi = create<UiStore>((set) => ({
     set((s) => ({
       selectedHex: { q: token.q, r: token.r },
       selectedTokenId: token.id,
-      openPanel: 'information',
       focusRequest: { q: token.q, r: token.r, nonce: (s.focusRequest?.nonce ?? 0) + 1 },
     })),
   selectHex: (hex) =>
     set((s) => ({
       selectedHex: hex,
       selectedTokenId: null,
-      openPanel: hex ? 'information' : s.openPanel,
+      openPanel: hex && !s.tokenManager ? 'information' : s.openPanel,
     })),
 }));

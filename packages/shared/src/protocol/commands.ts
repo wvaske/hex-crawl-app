@@ -21,6 +21,9 @@ import {
   TokenKindSchema,
   TrailSchema,
   RetinueSchema,
+  GroupKindSchema,
+  GroupVisibilitySchema,
+  GroupControllerSchema,
   GateSchema,
 } from '../domain.js';
 
@@ -343,6 +346,52 @@ export const TokenUpdateCommand = z.object({
       note: z.string().max(300),
     })
     .partial(),
+});
+
+/**
+ * DM: edit a group and every token in it, on whichever map each one stands.
+ * `group` patches the group itself; what members copy or inherit from it
+ * (colour, crest, glyph, travel mode, pace) is brought into line on all of
+ * them. `members` patches the members directly. One undo entry covers both.
+ * Written out field by field: RetinueSchema.partial() would re-apply defaults.
+ */
+export const GroupUpdateCommand = z.object({
+  ...base,
+  kind: z.literal('group.update'),
+  groupId: z.string(),
+  group: z
+    .object({
+      name: z.string().min(1).max(60),
+      kind: GroupKindSchema,
+      holder: z.string().max(60),
+      faction: z.string().max(60),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+      icon: z.string().max(120),
+      glyph: z.string().max(8),
+      travelMode: z.string().max(40).nullable(),
+      pace: TravelPaceSchema.nullable(),
+      wikiPage: z.string().max(300),
+      playerVisibility: GroupVisibilitySchema.nullable(),
+      controllers: z.array(GroupControllerSchema).max(20),
+    })
+    .partial()
+    .optional(),
+  members: TokenUpdateCommand.shape.patch
+    .pick({
+      playerVisible: true,
+      visibleThroughFog: true,
+      partyId: true,
+      loop: true,
+      encounterEveryMiles: true,
+      layTracks: true,
+      tracksGate: true,
+      tracksDcPerDay: true,
+      tracksExpireDays: true,
+      observe: true,
+      observation: true,
+      note: true,
+    })
+    .optional(),
 });
 
 /**
@@ -900,6 +949,7 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   FogSetCommand,
   TokenCreateCommand,
   TokenUpdateCommand,
+  GroupUpdateCommand,
   TokenRouteCommand,
   TokenReportCommand,
   TokenMoveCommand,

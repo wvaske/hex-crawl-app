@@ -543,6 +543,7 @@ function fullState(): CampaignState {
     ],
     undoHistory: [{ at: 5, kind: 'fog', description: 'fog change (3 hexes)' }],
     movers: [],
+    offMapTokens: [],
     ddbGameLog: null,
   };
 }

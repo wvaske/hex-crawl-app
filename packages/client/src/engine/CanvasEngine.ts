@@ -593,8 +593,12 @@ export class CanvasEngine {
       if (focus) {
         useUi.getState().set('pendingFocus', null);
         if (focus.mapId === map.id) {
-          this.centerOnHex(focus);
-          useUi.getState().selectHex({ q: focus.q, r: focus.r });
+          if (focus.tokenId) {
+            useUi.getState().focusToken({ id: focus.tokenId, q: focus.q, r: focus.r });
+          } else {
+            this.centerOnHex(focus);
+            useUi.getState().selectHex({ q: focus.q, r: focus.r });
+          }
         }
       }
       // Sense/trail/area-highlight cells belong to the previous map.

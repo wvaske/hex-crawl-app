@@ -1436,6 +1436,12 @@ export const CampaignStateSchema = z.object({
   undoHistory: z.array(UndoSummarySchema).default([]),
   /** DM only: every NPC token on every map, with its journey status. */
   movers: z.array(MoverSummarySchema).default([]),
+  /**
+   * DM only: the tokens on every map except the viewed one (whose tokens are
+   * in `mapState`), so the token manager can edit any of them. `route` and
+   * `journal` are left out: `movers` summarises both.
+   */
+  offMapTokens: z.array(TokenSchema).default([]),
   /** DM only: D&D Beyond game-log listener status (issue #146); null for players. */
   ddbGameLog: DdbGameLogStatusSchema.nullable().default(null),
 });

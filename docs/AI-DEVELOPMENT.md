@@ -427,7 +427,7 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
 
 - **A retinue is campaign data, a member is a token.** `CampaignSettings.retinues`
   (`RetinueSchema`: name, holder, faction, colour, crest `icon`, default `mph`)
-  is edited whole-list from Build → Tokens → Retinues. A token joins one by
+  is edited from the token manager (`group.update`). A token joins one by
   `retinueId`; `token.create` copies the crest/glyph from the retinue when the
   command sends none. Tokens grew `icon`, `mph`, `visibleThroughFog`, `note`,
   `route`, `travelCredit` (columns via `ensureColumn`; the `route` column is a
@@ -478,7 +478,7 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   `build` by index). It reads `CampaignState.movers`, a DM-only summary of
   every NPC token on every map built by `runtime.moverSummaries()` (players
   get `[]`), so a row can act on a token on another map — commands find
-  tokens by id — and `view.map` + `ui.focusToken` jump to it. Retinues carry
+  tokens by id — and `showToken` jumps to it. Retinues carry
   a `kind` (`GROUP_KINDS`: retinue, army, band, caravan, beast, other); the
   storage key stays `settings.retinues`.
 - **Loops and encounter cadence.** `token.route` stores `waypoints` and
@@ -771,3 +771,25 @@ check `git worktree list` plus each worktree's `git status --short`: a dirty
 worktree means someone's work is about to be dropped from production (or is
 already only in production). Tag the previous image and back up `/data`
 before every deploy (see `deploy/RUNBOOK.md`).
+
+## Token manager (2026-12-26)
+
+- **`TokenManagerWindow.tsx`** is where tokens and groups are created and
+  edited, for every map. `ui.tokenManager` holds what it shows (a
+  `TokenManagerView`) or null when closed; set it from anywhere to open the
+  window on a given token or group. Build → Tokens and Movers keep their lists
+  and link into it.
+- It is **not modal**: only its ✕ closes it, and it folds to its title bar
+  while the map is wanted (`routeDraft`, `movingTokenId`, picking a spawn hex,
+  or another map-drawing mode). A new "click the map" mode belongs in that
+  `picking` test, or the window will cover the map.
+- `selectHex` does not open Information while the manager is open, and
+  `focusToken` never changes the open panel. For a token that may be on
+  another map use `showToken` (`viewMap.ts`), which centres after the switch.
+- **`group.update`** edits a group and all its members in one step with one
+  undo. `group` fields that members copy (colour, crest, glyph) are written to
+  each; `travelMode`/`pace` reset each member to inherit. `members` patches the
+  tokens directly. Do not edit a group through `campaign.update`: the members
+  would keep their old look.
+- The DM snapshot carries `offMapTokens` (tokens on the maps not being viewed,
+  with `route` and `journal` emptied). It is always `[]` for players.

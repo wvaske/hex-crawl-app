@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { Gate, MoverSummary, Retinue, TravelPace } from '@hexcrawl/shared';
+import type { Gate, MoverSummary, Retinue, Token, TravelPace } from '@hexcrawl/shared';
 import {
   GROUP_KIND_LABEL,
   GROUP_VISIBILITY_LABEL,
@@ -16,14 +16,14 @@ import {
 import { activeMap, useSession } from '../../stores/session.js';
 import { useUi } from '../../stores/ui.js';
 import { send } from '../../ws.js';
-import { viewMap } from '../../viewMap.js';
+import { showToken, viewMap } from '../../viewMap.js';
 import { Button, EmptyNote, Section, cx, Lbl } from '../../ui/kit.js';
 import { Crest, RouteDraftBar, TravelPicker } from './TokensTab.js';
 
 /**
  * Movers (DM only): every NPC token on every map — retinue members, armies,
  * bands, roaming beasts — with where it stands, where it is going and how
- * long that takes. Build → Tokens is where movers are created; this is where
+ * long that takes. The token manager is where movers are created; this is where
  * they are run. Rows for the viewed map act directly; a row on another map
  * switches the view first.
  */
@@ -34,7 +34,7 @@ export function MoversTab() {
 
 function DmMoversTab() {
   const state = useSession((s) => s.state);
-  const focusToken = useUi((s) => s.focusToken);
+  const setUi = useUi((s) => s.set);
   const draft = useUi((s) => s.routeDraft);
   const [filter, setFilter] = useState<'all' | 'moving' | 'posted'>('all');
   if (!state) return null;
@@ -72,10 +72,13 @@ function DmMoversTab() {
         <span className="ml-auto text-ink-400">
           {state.movers.length} mover{state.movers.length === 1 ? '' : 's'} · {moving} on the road
         </span>
+        <Button size="sm" onClick={() => setUi('tokenManager', { kind: 'party' })} title="Every token and group, on every map, in one window">
+          Manage tokens
+        </Button>
       </div>
       {state.movers.length === 0 && (
         <EmptyNote>
-          No movers yet. Create NPC tokens in Build → Tokens; give one a route and it travels as the
+          No movers yet. Create NPC tokens with Manage tokens; give one a route and it travels as the
           campaign clock runs.
         </EmptyNote>
       )}
@@ -85,10 +88,17 @@ function DmMoversTab() {
             <p className="text-[0.6875rem] text-ink-400 mb-1.5 flex items-center gap-2">
               <Crest retinue={group} size="sm" />
               {[GROUP_KIND_LABEL[group.kind], group.holder, group.faction].filter(Boolean).join(' · ')}
+              <button
+                className="ml-auto cursor-pointer hover:text-brass-300"
+                onClick={() => setUi('tokenManager', { kind: 'group', id: group.id })}
+                title={`Edit ${group.name} and all its tokens`}
+              >
+                ✎<Lbl>Edit</Lbl>
+              </button>
             </p>
           )}
           {group && (
-            <p className="text-[0.6875rem] text-ink-500 mb-1.5" title="Set in Build → Tokens → Retinues & groups">
+            <p className="text-[0.6875rem] text-ink-500 mb-1.5" title="Set on the group in the token manager">
               Players see: {GROUP_VISIBILITY_LABEL[groupPlayerVisibility(group)].toLowerCase()}
               {group.controllers.length > 0 &&
                 ` · commanded by ${group.controllers
@@ -110,10 +120,7 @@ function DmMoversTab() {
                 drafting={draft?.tokenId === m.tokenId}
                 custom={custom}
                 hoursPerDay={hoursPerDay}
-                focus={() => {
-                  if (m.mapId !== activeMapId) viewMap(m.mapId);
-                  focusToken({ id: m.tokenId, q: m.q, r: m.r });
-                }}
+                focus={() => showToken({ id: m.tokenId, mapId: m.mapId, q: m.q, r: m.r })}
               />
             ))}
           </div>
@@ -154,6 +161,7 @@ function MoverRow({
   const token = useSession((s) => s.state?.mapState?.tokens.find((t) => t.id === m.tokenId) ?? null);
   const map = useSession((s) => activeMap(s.state));
   const draft = useUi((s) => s.routeDraft);
+  const managerOpen = useUi((s) => s.tokenManager !== null);
 
   return (
     <div
@@ -202,7 +210,7 @@ function MoverRow({
         {!drafting && (
           <button
             className="px-2 py-1 mr-1.5 rounded text-sm cursor-pointer text-ink-400 hover:text-brass-300"
-            title={`Plan a route for ${m.label}: click waypoints on the map, then Done in Build → Tokens or here.`}
+            title={`Plan a route for ${m.label}: click waypoints on the map, then Done.`}
             onClick={() => {
               if (!onActiveMap) viewMap(m.mapId);
               setUi('movingTokenId', null);
@@ -294,7 +302,7 @@ function MoverRow({
           }}
         />
       </div>
-      {drafting && token && draft && (
+      {drafting && token && draft && !managerOpen && (
         <RouteDraftBar
           token={token}
           waypoints={draft.waypoints}
@@ -308,16 +316,27 @@ function MoverRow({
   );
 }
 
+export type TracksPatch = Partial<
+  Pick<Token, 'layTracks' | 'tracksGate' | 'tracksDcPerDay' | 'tracksExpireDays'>
+>;
+
 const TRACK_SKILLS = ['survival', 'perception', 'investigation', 'nature'] as const;
 
 /**
  * Tracks: whether the mover leaves a trail, how hard a fresh sign is to
  * notice, how fast it fades (DC per day) and when it is gone.
  */
-function TracksControls({ token }: { token: import('@hexcrawl/shared').Token }) {
+export function TracksControls({
+  token,
+  onPatch,
+}: {
+  token: Token;
+  /** Where edits go; by default to the token itself. */
+  onPatch?: (patch: TracksPatch) => void;
+}) {
   const gate = token.tracksGate;
   const skillGate = gate.kind === 'skill' ? gate : null;
-  const patch = (p: Record<string, unknown>) => send({ kind: 'token.update', tokenId: token.id, patch: p as never });
+  const patch = onPatch ?? ((p: TracksPatch) => send({ kind: 'token.update', tokenId: token.id, patch: p }));
   const setGate = (g: Gate) => patch({ tracksGate: g });
   return (
     <div className="mt-0.5 pl-7 text-[0.6875rem] text-ink-400 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -402,7 +421,7 @@ function TracksControls({ token }: { token: import('@hexcrawl/shared').Token }) 
  * clues (with their distance gates and direction/distance indicators) are
  * how the party senses the thing before they see it.
  */
-function PresenceControls({ token }: { token: import('@hexcrawl/shared').Token }) {
+export function PresenceControls({ token }: { token: Token }) {
   const contents = useSession((s) => s.state?.mapState?.contents ?? []);
   const setUi = useUi((s) => s.set);
   const options = contents.filter((c): c is Extract<typeof c, { clues: unknown }> => 'clues' in c);
@@ -455,7 +474,7 @@ function PresenceControls({ token }: { token: import('@hexcrawl/shared').Token }
  * mover is back with the party, with its leader, in a held settlement) —
  * and a mover that dies on the road takes its report with it.
  */
-function ReportControls({ mover: m, token }: { mover: MoverSummary; token: import('@hexcrawl/shared').Token | null }) {
+export function ReportControls({ mover: m, token }: { mover: MoverSummary; token: Token | null }) {
   const [score, setScore] = useState<string | null>(null);
   const pending = m.journalHexes + m.journalClues;
   const patch = (p: Record<string, unknown>) => send({ kind: 'token.update', tokenId: m.tokenId, patch: p as never });
@@ -575,6 +594,7 @@ function PlayerMoversTab() {
                   focus={() => {
                     if (m.mapId !== activeMapId) viewMap(m.mapId);
                     focusToken({ id: m.tokenId, q: m.q, r: m.r });
+                    useUi.getState().set('openPanel', 'information');
                   }}
                 />
               ))}

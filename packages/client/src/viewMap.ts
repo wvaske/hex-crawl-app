@@ -14,6 +14,17 @@ export function viewMap(mapId: string | null): void {
   useUi.getState().set('viewedMapId', mapId === party ? null : mapId);
 }
 
+/** Select a token and fly to it, switching this tab to its map first if need be. */
+export function showToken(token: { id: string; mapId: string; q: number; r: number }): void {
+  const ui = useUi.getState();
+  if (useSession.getState().state?.campaign.activeMapId === token.mapId) {
+    ui.focusToken(token);
+    return;
+  }
+  ui.set('pendingFocus', { mapId: token.mapId, q: token.q, r: token.r, tokenId: token.id });
+  viewMap(token.mapId);
+}
+
 /** A link that opens the campaign on a given map, for a second tab or window. */
 export function mapHref(mapId: string): string {
   const url = new URL(window.location.href);

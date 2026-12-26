@@ -696,7 +696,18 @@ export class CampaignRuntime {
         .map((u) => ({ at: u.at, kind: u.kind, description: u.description })),
       ddbGameLog: { ...this.ddbStatus, recent: [...this.ddbStatus.recent] },
       movers: this.moverSummaries(),
+      offMapTokens: this.offMapTokens(mapId),
     };
+  }
+
+  /** Tokens on every map but this one, without their long lists (DM token manager). */
+  private offMapTokens(viewedMapId: string | null): Token[] {
+    const out: Token[] = [];
+    for (const [mapId, rt] of this.mapStates) {
+      if (mapId === viewedMapId) continue;
+      for (const t of rt.tokens.values()) out.push({ ...t, route: [], journal: [] });
+    }
+    return out;
   }
 
   /** Every NPC token on every map with its journey status (DM Movers panel). */
