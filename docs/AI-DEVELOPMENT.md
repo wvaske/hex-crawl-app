@@ -786,6 +786,8 @@ before every deploy (see `deploy/RUNBOOK.md`).
 - `selectHex` does not open Information while the manager is open, and
   `focusToken` never changes the open panel. For a token that may be on
   another map use `showToken` (`viewMap.ts`), which centres after the switch.
+  Both zoom in; `focusToken(token, { keepZoom: true })` only centres, which is
+  what clicking a row in Build → Tokens does (its Focus button zooms).
 - **`group.update`** edits a group and all its members in one step with one
   undo. `group` fields that members copy (colour, crest, glyph) are written to
   each; `travelMode`/`pace` reset each member to inherit. `members` patches the
