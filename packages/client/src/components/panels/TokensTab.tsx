@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { CustomTravelMode, Retinue, Token, TravelPace } from '@hexcrawl/shared';
 import {
   PACE_LABEL,
@@ -12,7 +12,7 @@ import {
   travelModes,
 } from '@hexcrawl/shared';
 import { activeMap, useSession } from '../../stores/session.js';
-import { useUi } from '../../stores/ui.js';
+import { initialCollapsedTokenGroups, persistCollapsedTokenGroups, useUi } from '../../stores/ui.js';
 import { send } from '../../ws.js';
 import { Button, EmptyNote, Section, Lbl, cx } from '../../ui/kit.js';
 import { SendTokenButton } from '../SendTokenButton.js';
@@ -28,6 +28,15 @@ export function TokensTab() {
   const map = activeMap(state);
   const selectedHex = useUi((s) => s.selectedHex);
   const setUi = useUi((s) => s.set);
+  const draftingId = useUi((s) => s.routeDraft?.tokenId);
+  const [collapsed, setCollapsed] = useState(initialCollapsedTokenGroups);
+  useEffect(() => persistCollapsedTokenGroups(collapsed), [collapsed]);
+  const toggle = (id: string) =>
+    setCollapsed((ids) => (ids.includes(id) ? ids.filter((c) => c !== id) : [...ids, id]));
+  // A route being drawn has its Done button on the token's row, so that row
+  // stays in sight even when its group is folded away.
+  const shown = (id: string, list: Token[]) =>
+    collapsed.includes(id) ? list.filter((t) => t.id === draftingId) : list;
 
   if (!state || !map || !state.mapState) return <EmptyNote>No active map.</EmptyNote>;
   const tokens = state.mapState.tokens;
@@ -37,6 +46,9 @@ export function TokensTab() {
   const charactersWithoutToken = state.characters.filter(
     (ch) => !tokens.some((t) => t.characterId === ch.id),
   );
+  const groups = retinues
+    .map((retinue) => ({ retinue, members: tokens.filter((t) => t.retinueId === retinue.id) }))
+    .filter((g) => g.members.length > 0);
   const loose = tokens.filter((t) => !t.retinueId || !retinues.some((r) => r.id === t.retinueId));
 
   return (
@@ -88,43 +100,78 @@ export function TokensTab() {
 
       <Section title="Tokens on this map">
         {tokens.length === 0 && <EmptyNote>None yet.</EmptyNote>}
+        {/* With no groups there is nothing to tell the loose tokens apart from. */}
+        {groups.length > 0 && loose.length > 0 && (
+          <GroupHeading
+            name="Ungrouped"
+            count={loose.length}
+            open={!collapsed.includes('loose')}
+            onToggle={() => toggle('loose')}
+          />
+        )}
         <div className="space-y-1.5">
-          {loose.map((t) => (
+          {(groups.length > 0 ? shown('loose', loose) : loose).map((t) => (
             <TokenRow key={t.id} token={t} />
           ))}
         </div>
-        {retinues.map((rn) => {
-          const members = tokens.filter((t) => t.retinueId === rn.id);
-          if (members.length === 0) return null;
-          return (
-            <div key={rn.id} className="mt-3">
-              <RetinueHeading retinue={rn} count={members.length} />
-              <div className="space-y-1.5">
-                {members.map((t) => (
-                  <TokenRow key={t.id} token={t} retinue={rn} />
-                ))}
-              </div>
+        {groups.map(({ retinue: rn, members }) => (
+          <div key={rn.id} className="mt-3">
+            <GroupHeading
+              name={rn.name}
+              retinue={rn}
+              count={members.length}
+              open={!collapsed.includes(rn.id)}
+              onToggle={() => toggle(rn.id)}
+            />
+            <div className="space-y-1.5">
+              {shown(rn.id, members).map((t) => (
+                <TokenRow key={t.id} token={t} retinue={rn} />
+              ))}
             </div>
-          );
-        })}
+          </div>
+        ))}
       </Section>
     </div>
   );
 }
 
-function RetinueHeading({ retinue, count }: { retinue: Retinue; count: number }) {
+/** Click to fold the group's tokens away; ✎ opens the group in the token manager. */
+function GroupHeading({
+  name,
+  retinue,
+  count,
+  open,
+  onToggle,
+}: {
+  name: string;
+  retinue?: Retinue;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
   return (
-    <div className="flex items-center gap-2 mb-1.5">
-      <Crest retinue={retinue} size="sm" />
+    <div className="flex items-center gap-1 mb-1.5">
       <button
-        className="text-xs font-semibold text-ink-200 truncate cursor-pointer hover:text-brass-300"
-        onClick={() => useUi.getState().set('tokenManager', { kind: 'group', id: retinue.id })}
-        title={`Edit ${retinue.name} and all its tokens`}
+        className="flex-1 min-w-0 flex items-center gap-2 py-1 text-left text-ink-200 cursor-pointer hover:text-brass-300"
+        aria-expanded={open}
+        onClick={onToggle}
+        title={open ? `Collapse ${name}` : `Expand ${name}`}
       >
-        {retinue.name}
+        <span className="text-[0.625rem] text-ink-400 w-2 shrink-0">{open ? '▼' : '▶'}</span>
+        {retinue && <Crest retinue={retinue} size="sm" />}
+        <span className="text-xs font-semibold truncate">{name}</span>
+        {retinue?.holder && <span className="text-[0.6875rem] text-ink-400 truncate">· {retinue.holder}</span>}
+        <span className="text-[0.6875rem] text-ink-400 ml-auto shrink-0">{count}</span>
       </button>
-      {retinue.holder && <span className="text-[0.6875rem] text-ink-400 truncate">· {retinue.holder}</span>}
-      <span className="text-[0.6875rem] text-ink-400 ml-auto">{count}</span>
+      {retinue && (
+        <button
+          className="shrink-0 px-2 py-1 rounded text-sm cursor-pointer text-ink-400 hover:text-brass-300"
+          onClick={() => useUi.getState().set('tokenManager', { kind: 'group', id: retinue.id })}
+          title={`Edit ${name} and all its tokens`}
+        >
+          ✎<Lbl>Edit</Lbl>
+        </button>
+      )}
     </div>
   );
 }
@@ -187,8 +234,8 @@ export function TokenRow({ token, retinue }: { token: Token; retinue?: Retinue }
         )}
         <button
           className="text-sm text-ink-100 truncate flex-1 text-left cursor-pointer hover:text-brass-300"
-          onClick={() => focusToken(token)}
-          title="Select this token and fly the map to it"
+          onClick={() => focusToken(token, { keepZoom: true })}
+          title="Select this token and centre the map on it"
         >
           {token.label || '(unnamed)'}
           <span className="text-ink-400 text-xs ml-1.5">
@@ -214,6 +261,13 @@ export function TokenRow({ token, retinue }: { token: Token; retinue?: Retinue }
       </div>
       {/* Actions on their own line: the name stays readable in a narrow panel. */}
       <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5 pl-6">
+        <button
+          className="shrink-0 px-2 py-1 mr-1.5 rounded text-sm cursor-pointer text-ink-400 hover:text-brass-300"
+          title="Centre the map on this token and zoom in"
+          onClick={() => focusToken(token)}
+        >
+          🔍<Lbl>Focus</Lbl>
+        </button>
         <button
           className="shrink-0 px-2 py-1 mr-1.5 rounded text-sm cursor-pointer text-ink-400 hover:text-brass-300"
           title="Open this token in the token manager"

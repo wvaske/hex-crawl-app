@@ -404,7 +404,7 @@ export class CanvasEngine {
         this.viewport.cursor = u.outlineDraft ? 'crosshair' : 'default';
       }
       if (u.focusRequest && u.focusRequest !== prev.focusRequest) {
-        this.centerOnHex(u.focusRequest);
+        this.centerOnHex(u.focusRequest, u.focusRequest.keepZoom);
         useUi.getState().set('focusRequest', null);
       }
       if (u.scaleLock !== prev.scaleLock) {
@@ -3100,9 +3100,14 @@ export class CanvasEngine {
   }
 
   /** Pan and zoom to a hex at a playable scale (sidebar "jump to" rows). */
-  centerOnHex(hex: HexCoord): void {
+  centerOnHex(hex: HexCoord, keepZoom = false): void {
     if (!this.layout) return;
     const p = hexToPixel(this.layout, hex);
+    if (keepZoom) {
+      this.viewport.moveCenter(p.x, p.y);
+      this.viewDirty = true;
+      return;
+    }
     const selectedScale = useUi.getState().scaleLock;
     const level = selectedScale === 'auto' ? 0 : selectedScale;
     // The selected hex spans 120px. Auto deliberately starts at the finest

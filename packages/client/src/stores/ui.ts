@@ -129,7 +129,7 @@ interface UiStore {
    * engine consumes it and clears it; `nonce` makes repeated clicks on the
    * same hex fire again.
    */
-  focusRequest: { q: number; r: number; nonce: number } | null;
+  focusRequest: { q: number; r: number; nonce: number; keepZoom?: boolean } | null;
   /**
    * Nested maps: a child map being dragged and sized over its parent (the
    * viewed map). Nothing is sent until the bar's Save. `fresh` asks the
@@ -161,8 +161,9 @@ interface UiStore {
   /**
    * Select a token and fly the map to it. The open panel stays put, so a DM
    * can work down a list; see `showToken` for a token on another map.
+   * Zooms in on the token unless `keepZoom` asks only to centre on it.
    */
-  focusToken(token: { id: string; q: number; r: number }): void;
+  focusToken(token: { id: string; q: number; r: number }, opts?: { keepZoom?: boolean }): void;
   /**
    * Route preview while a token is being dragged or sent (issue #130): the
    * explored route the server would walk, or `null` cells when the map has
@@ -282,6 +283,26 @@ export function persistPinnedPanel(panel: PanelId | null): void {
 export function persistPinnedWidth(width: number): void {
   try {
     localStorage.setItem(PINNED_WIDTH_KEY, String(Math.round(width)));
+  } catch {
+    // Best-effort convenience only.
+  }
+}
+
+const COLLAPSED_TOKEN_GROUPS_KEY = 'hexcrawl.collapsedTokenGroups';
+
+/** Groups folded away in Build → Tokens: retinue ids, plus `loose` for the ungrouped. */
+export function initialCollapsedTokenGroups(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(COLLAPSED_TOKEN_GROUPS_KEY) ?? '[]');
+    return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function persistCollapsedTokenGroups(ids: string[]): void {
+  try {
+    localStorage.setItem(COLLAPSED_TOKEN_GROUPS_KEY, JSON.stringify(ids));
   } catch {
     // Best-effort convenience only.
   }
@@ -416,11 +437,16 @@ export const useUi = create<UiStore>((set) => ({
   // Selecting a hex is the deep link into the Information panel: a map click
   // (or a journal row) pops it open. Clearing the selection — Escape, mostly —
   // deliberately leaves the panels as they were, so Escape never opens one.
-  focusToken: (token) =>
+  focusToken: (token, opts) =>
     set((s) => ({
       selectedHex: { q: token.q, r: token.r },
       selectedTokenId: token.id,
-      focusRequest: { q: token.q, r: token.r, nonce: (s.focusRequest?.nonce ?? 0) + 1 },
+      focusRequest: {
+        q: token.q,
+        r: token.r,
+        nonce: (s.focusRequest?.nonce ?? 0) + 1,
+        keepZoom: opts?.keepZoom,
+      },
     })),
   selectHex: (hex) =>
     set((s) => ({
