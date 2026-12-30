@@ -285,8 +285,19 @@ function TrailLines({
           {signs.map((s, i) => (
             <li key={i}>
               {s.glyph}{' '}
-              {s.forward ? `The trail continues to the ${s.forward}` : 'The trail ends here'}
-              {s.backward && <span className="text-ink-400"> · back-trail {s.backward}</span>}
+              {s.route ? (
+                s.forward && s.backward
+                  ? `An unmarked route runs ${s.forward} and ${s.backward}`
+                  : `An unmarked route ends here, leading ${s.forward ?? s.backward}`
+              ) : (
+                <>
+                  {s.forward ? `The trail continues to the ${s.forward}` : 'The trail ends here'}
+                  {s.backward && <span className="text-ink-400"> · back-trail {s.backward}</span>}
+                </>
+              )}
+              {s.notes.map((note, k) => (
+                <span key={k} className="block text-xs text-ink-300">· {note}</span>
+              ))}
             </li>
           ))}
         </ul>

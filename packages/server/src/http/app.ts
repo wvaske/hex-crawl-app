@@ -12,6 +12,7 @@ import type { Content, ImageLayer, Token } from '@hexcrawl/shared';
 import {
   ContentTypeSchema,
   GateSchema,
+  TrailNoteSchema,
   RetinueSchema,
   pixelToHex,
   seededRng,
@@ -961,6 +962,7 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
         ...rn,
         playerVisibility: 'playerVisibility' in given ? rn.playerVisibility : merged[i]!.playerVisibility,
         controllers: 'controllers' in given ? rn.controllers : merged[i]!.controllers,
+        secretRoads: 'secretRoads' in given ? rn.secretRoads : merged[i]!.secretRoads,
       };
     });
     if (merged.length > 50) return c.json({ error: 'Too many retinues' }, 400);
@@ -1133,6 +1135,13 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       cells: z.array(z.object({ q: z.number().int(), r: z.number().int() })).min(2),
       /** `road` makes it a travel way the router prefers (and players see on known ground). */
       kind: z.enum(['tracks', 'road']).default('tracks'),
+      /** Road only: secret (#197). Omitted keeps what the trail has. */
+      secret: z.boolean().optional(),
+      /** What a finder can tell about it, tier by tier. Omitted keeps the trail's notes. */
+      notes: z
+        .array(TrailNoteSchema.omit({ id: true }).extend({ id: z.string().min(1).max(40).optional() }))
+        .max(12)
+        .optional(),
     });
     const body = schema.safeParse(await c.req.json().catch(() => null));
     if (!body.success)
@@ -1144,7 +1153,20 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       (t) => t.name.toLowerCase() === input.name.toLowerCase(),
     );
     const id = existing?.id ?? nanoid(10);
-    runtime.upsertTrail({ ...input, id, fade: existing?.fade ?? null, moverId: existing?.moverId ?? null });
+    runtime.upsertTrail({
+      ...input,
+      id,
+      fade: existing?.fade ?? null,
+      moverId: existing?.moverId ?? null,
+      secret: input.kind === 'road' && (input.secret ?? existing?.secret ?? false),
+      // Notes are matched by text so a re-seed keeps their ids (and who knows them).
+      notes: input.notes
+        ? input.notes.map((n) => ({
+            ...n,
+            id: n.id ?? existing?.notes.find((x) => x.text === n.text)?.id ?? nanoid(8),
+          }))
+        : (existing?.notes ?? []),
+    });
     evaluateTrails(runtime, input.mapId);
     hub.scheduleSync(runtime);
     return c.json({ trailId: id, cells: input.cells.length, updated: Boolean(existing) });

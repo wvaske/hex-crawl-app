@@ -116,6 +116,21 @@ export const ServerEventSchema = z.discriminatedUnion('kind', [
     r: z.number().int(),
     forward: z.string().nullable(),
     backward: z.string().nullable(),
+    /** A hidden way rather than tracks (#197). */
+    route: z.boolean().default(false),
+  }),
+  /**
+   * Something a character made out about a trail they found (#197). Sent to
+   * the DM and to that character's seat only: knowledge is per character.
+   */
+  ev('trail.note', {
+    trailId: z.string(),
+    characterId: z.string(),
+    characterName: z.string(),
+    q: z.number().int(),
+    r: z.number().int(),
+    text: z.string(),
+    route: z.boolean(),
   }),
   /**
    * DM-only nudge (issue #107): a player's hex search turned up clues that

@@ -17,6 +17,8 @@ import {
   type EdgeDifficulty,
   type FogState,
   type HexCoord,
+  type Gate,
+  type TrailNote,
 } from '@hexcrawl/shared';
 import { activeMap, useSession } from '../stores/session.js';
 import { useUi, type Tool } from '../stores/ui.js';
@@ -749,6 +751,31 @@ function StickerPicker() {
  */
 const TRAIL_SKILLS = ['survival', 'nature', 'perception', 'investigation'] as const;
 
+/** A trail note as the tool edits it (#197): its gate flattened into three fields. */
+interface NoteDraft {
+  id?: string;
+  text: string;
+  /** 'manual' and skills outside the tool's list only come from a stored gate. */
+  skill: string;
+  dc: string;
+  mode: 'passive' | 'active';
+  /**
+   * The gate as stored, kept until the DM changes who can tell. The three
+   * fields above cannot say everything a gate can (a manual gate, a reach
+   * beyond the hex), and saving an unrelated edit must not rewrite it.
+   */
+  gate?: Gate;
+}
+
+const FIRST_ROUTE_NOTE = 'An unmarked travel route crosses your path.';
+
+function noteDraft(n: TrailNote): NoteDraft {
+  if (n.gate.kind !== 'skill') {
+    return { id: n.id, text: n.text, skill: n.gate.kind, dc: '12', mode: 'passive', gate: n.gate };
+  }
+  return { id: n.id, text: n.text, skill: n.gate.skill, dc: String(n.gate.dc), mode: n.gate.mode, gate: n.gate };
+}
+
 function TrailOptions() {
   const draft = useUi((s) => s.trailDraft);
   const editingTrailId = useUi((s) => s.editingTrailId);
@@ -759,8 +786,13 @@ function TrailOptions() {
   const [skill, setSkill] = useState<'auto' | (typeof TRAIL_SKILLS)[number]>('auto');
   const [dc, setDc] = useState('12');
   const [kind, setKind] = useState<'tracks' | 'road'>('tracks');
+  const [secret, setSecret] = useState(false);
+  const [notes, setNotes] = useState<NoteDraft[]>([]);
 
   if (!map) return null;
+  // A public road is terrain: no gate, nothing to read. Tracks and secret
+  // roads are found, and can say more to a sharper eye.
+  const found = kind === 'tracks' || secret;
   const editing = editingTrailId ? trails.find((t) => t.id === editingTrailId) : undefined;
 
   const reset = () => {
@@ -770,6 +802,8 @@ function TrailOptions() {
     setSkill('auto');
     setDc('12');
     setKind('tracks');
+    setSecret(false);
+    setNotes([]);
   };
 
   const startEdit = (trailId: string) => {
@@ -779,6 +813,8 @@ function TrailOptions() {
     useUi.getState().set('trailDraft', [...t.cells]);
     setName(t.name);
     setKind(t.kind);
+    setSecret(t.kind === 'road' && t.secret);
+    setNotes(t.notes.map(noteDraft));
     if (t.gate.kind === 'skill') {
       setSkill(
         (TRAIL_SKILLS as readonly string[]).includes(t.gate.skill)
@@ -793,21 +829,39 @@ function TrailOptions() {
 
   const save = () => {
     if (draft.length < 2 || !name.trim()) return;
-    const dcNum = Math.min(40, Math.max(1, Math.round(Number(dc) || 12)));
+    const clampDc = (v: string) => Math.min(40, Math.max(1, Math.round(Number(v) || 12)));
+    const dcNum = clampDc(dc);
     send({
       kind: 'trail.upsert',
       trail: {
         id: editingTrailId,
         mapId: map.id,
         name: name.trim(),
-        glyph: editing?.glyph ?? (kind === 'road' ? '🛣️' : '👣'),
+        glyph: editing?.glyph ?? (kind === 'road' && !secret ? '🛣️' : '👣'),
         dmNotes: editing?.dmNotes ?? '',
         gate:
-          skill === 'auto' || kind === 'road'
+          skill === 'auto' || !found
             ? { kind: 'auto' }
             : { kind: 'skill', skill, dc: dcNum, maxDistance: 0, mode: 'passive' },
         cells: draft,
         kind,
+        secret: kind === 'road' && secret,
+        notes: found
+          ? notes
+              .filter((n) => n.text.trim())
+              .map((n) => ({
+                id: n.id,
+                text: n.text.trim(),
+                // Untouched: exactly the gate it had.
+                gate:
+                  n.gate ??
+                  (n.skill === 'auto'
+                    ? { kind: 'auto' as const }
+                    : n.skill === 'manual'
+                      ? { kind: 'manual' as const }
+                      : { kind: 'skill' as const, skill: n.skill, dc: clampDc(n.dc), maxDistance: 0, mode: n.mode }),
+              }))
+          : [],
       },
     });
     reset();
@@ -836,10 +890,28 @@ function TrailOptions() {
         ))}
       </div>
       <p className="text-[0.6875rem] text-ink-400">
-        {kind === 'road'
-          ? 'Click hexes in order along the road. Travellers prefer roads, and players see the stretch on ground they know.'
-          : 'Click hexes in order; click the last cell again to step back. Walkers learn only the direction onward and back.'}
+        {kind === 'road' && secret
+          ? 'A secret road: only groups that know the secret roads travel it. Players never see it as a road. A character who crosses it finds that stretch, like tracks.'
+          : kind === 'road'
+            ? 'Click hexes in order along the road. Travellers prefer roads, and players see the stretch on ground they know.'
+            : 'Click hexes in order; click the last cell again to step back. Walkers learn only the direction onward and back.'}
       </p>
+      {kind === 'road' && (
+        <label className="flex items-center gap-1.5 text-[0.6875rem] text-ink-200 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={secret}
+            onChange={(e) => {
+              setSecret(e.target.checked);
+              // Start a secret road with the plainest thing a finder learns.
+              if (e.target.checked && notes.length === 0) {
+                setNotes([{ text: FIRST_ROUTE_NOTE, skill: 'auto', dc: '12', mode: 'passive' }]);
+              }
+            }}
+          />
+          Secret road
+        </label>
+      )}
       <input
         className="w-full bg-ink-950 border border-ink-600 rounded px-2 py-1 text-xs text-ink-100"
         placeholder="Trail name…"
@@ -847,7 +919,7 @@ function TrailOptions() {
         maxLength={120}
         onChange={(e) => setName(e.target.value)}
       />
-      {kind === 'tracks' && (
+      {found && (
       <div className="flex items-center gap-1.5 text-[0.6875rem] text-ink-300">
         <select
           className="flex-1 bg-ink-950 border border-ink-600 rounded px-1 py-0.5 cursor-pointer capitalize"
@@ -875,6 +947,95 @@ function TrailOptions() {
         )}
       </div>
       )}
+      {found && (
+        <div className="space-y-1.5 border-t border-ink-700 pt-1.5">
+          <p
+            className="text-[0.625rem] uppercase tracking-wider text-ink-400 font-semibold"
+            title="What a character who has found a stretch can tell about it. Each note has its own check, so a sharper eye reads more. Passive notes are read on the spot; search notes need a Search this hex roll."
+          >
+            Notes for the finder
+          </p>
+          {notes.map((n, i) => {
+            // Editing the text keeps the stored gate; changing who can tell
+            // replaces it with what the fields now say.
+            const patch = (p: Partial<NoteDraft>) =>
+              setNotes(
+                notes.map((x, k) =>
+                  k === i ? { ...x, ...p, gate: 'text' in p ? x.gate : undefined } : x,
+                ),
+              );
+            const listed = (TRAIL_SKILLS as readonly string[]).includes(n.skill);
+            return (
+              <div key={i} className="space-y-1 rounded border border-ink-700 p-1">
+                <textarea
+                  className="w-full bg-ink-950 border border-ink-600 rounded px-1.5 py-1 text-xs text-ink-100"
+                  rows={2}
+                  maxLength={500}
+                  placeholder="What they can tell…"
+                  value={n.text}
+                  onChange={(e) => patch({ text: e.target.value })}
+                />
+                <div className="flex items-center gap-1 text-[0.6875rem] text-ink-300">
+                  <select
+                    className="flex-1 min-w-0 bg-ink-950 border border-ink-600 rounded px-1 py-0.5 cursor-pointer capitalize"
+                    value={n.skill}
+                    onChange={(e) => patch({ skill: e.target.value })}
+                    title="Who can tell: anyone who finds the stretch, a skill check, or nobody until the DM says so"
+                  >
+                    <option value="auto">Anyone</option>
+                    {TRAIL_SKILLS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                    {!listed && n.skill !== 'auto' && n.skill !== 'manual' && (
+                      <option value={n.skill}>{n.skill}</option>
+                    )}
+                    <option value="manual">Nobody (DM only)</option>
+                  </select>
+                  {n.skill !== 'auto' && n.skill !== 'manual' && (
+                    <>
+                      <input
+                        type="number"
+                        min={1}
+                        max={40}
+                        className="w-10 bg-ink-950 border border-ink-600 rounded px-1 py-0.5"
+                        value={n.dc}
+                        onChange={(e) => patch({ dc: e.target.value })}
+                        title="DC"
+                      />
+                      <select
+                        className="bg-ink-950 border border-ink-600 rounded px-1 py-0.5 cursor-pointer"
+                        value={n.mode}
+                        onChange={(e) => patch({ mode: e.target.value as NoteDraft['mode'] })}
+                        title="Passive: read on the spot from the passive score. Search: needs a rolled Search this hex."
+                      >
+                        <option value="passive">passive</option>
+                        <option value="active">search</option>
+                      </select>
+                    </>
+                  )}
+                  <button
+                    className="text-ink-400 hover:text-ember-500 cursor-pointer px-0.5"
+                    title="Remove this note"
+                    onClick={() => setNotes(notes.filter((_, k) => k !== i))}
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          {notes.length < 12 && (
+            <button
+              className="w-full py-0.5 rounded text-[0.6875rem] cursor-pointer text-ink-300 border border-ink-600 hover:bg-ink-700"
+              onClick={() => setNotes([...notes, { text: '', skill: 'survival', dc: '12', mode: 'passive' }])}
+            >
+              + Add a note
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex gap-1.5">
         <button
           className="flex-1 py-1 rounded text-xs cursor-pointer bg-brass-500/20 text-brass-300 border border-brass-500/50 disabled:opacity-40"
@@ -899,7 +1060,9 @@ function TrailOptions() {
                 <span className="text-ink-400">
                   {' '}
                   · {t.cells.length} ·{' '}
-                  {t.kind === 'road' ? 'road' : t.gate.kind === 'skill' ? `${t.gate.skill} ${t.gate.dc}` : 'auto'}
+                  {t.kind === 'road' && !t.secret
+                    ? 'road'
+                    : `${t.secret ? 'secret · ' : ''}${t.gate.kind === 'skill' ? `${t.gate.skill} ${t.gate.dc}` : 'auto'}`}
                 </span>
               </span>
               <button

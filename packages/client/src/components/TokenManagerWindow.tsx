@@ -1071,6 +1071,17 @@ function GroupEditor({
               ))}
             </Select>
           </Field>
+          <label
+            className="inline-flex items-center gap-1.5 text-sm text-ink-200 cursor-pointer"
+            title="Members route along secret roads as if they were ordinary roads. Leave it off for any group the players command or can watch: its route would trace the hidden way for them. Applies the next time a member is routed."
+          >
+            <input
+              type="checkbox"
+              checked={group.secretRoads ?? false}
+              onChange={(e) => patch({ secretRoads: e.target.checked })}
+            />
+            Knows the secret roads
+          </label>
           <ControllersEditor
             controllers={group.controllers}
             onChange={(controllers) => patch({ controllers })}
@@ -1343,6 +1354,7 @@ function NewGroup({ groups, go }: { groups: Retinue[]; go: (view: TokenManagerVi
             wikiPage: name.trim(),
             playerVisibility: null,
             controllers: [],
+            secretRoads: false,
           },
         ],
       },

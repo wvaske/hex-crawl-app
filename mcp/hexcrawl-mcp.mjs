@@ -265,7 +265,10 @@ const TOOLS = [
       'calling this again with the same name updates that trail\'s path and settings in place. ' +
       'Cells are axial q/r hex coordinates, at least 2, given in path order. Gate (' +
       GATE_DESCRIPTION +
-      ') controls how the trail itself is discovered.',
+      ') controls how the trail itself is discovered. kind "road" makes it a travel way that ' +
+      'movers prefer and players see on known ground; a road with secret: true is used only ' +
+      'by groups that know the secret roads and is found by players cell by cell, like tracks. ' +
+      'notes are what a finder can tell about it, each with its own gate (tiers of information).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -283,6 +286,27 @@ const TOOLS = [
             required: ['q', 'r'],
           },
           minItems: 2,
+        },
+        kind: { type: 'string', enum: ['tracks', 'road'], description: 'Default: tracks' },
+        secret: {
+          type: 'boolean',
+          description: 'Road only: a secret road. Omitted keeps what the trail already has.',
+        },
+        notes: {
+          type: 'array',
+          description:
+            'What a character who has found a stretch can tell about it. Player-facing text. ' +
+            'Each note has its own gate, measured from the character to a cell they have found. ' +
+            'Omitted keeps the existing notes; an empty list clears them.',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string' },
+              gate: { type: 'object', description: GATE_DESCRIPTION },
+            },
+            required: ['text', 'gate'],
+          },
+          maxItems: 12,
         },
       },
       required: ['mapId', 'name', 'cells'],

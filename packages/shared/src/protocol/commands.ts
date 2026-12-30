@@ -20,6 +20,7 @@ import {
   MapPointSchema,
   TokenKindSchema,
   TrailSchema,
+  TrailNoteSchema,
   RetinueSchema,
   GroupKindSchema,
   GroupVisibilitySchema,
@@ -373,6 +374,8 @@ export const GroupUpdateCommand = z.object({
       wikiPage: z.string().max(300),
       playerVisibility: GroupVisibilitySchema.nullable(),
       controllers: z.array(GroupControllerSchema).max(20),
+      /** Members route along secret roads (#197). */
+      secretRoads: z.boolean(),
     })
     .partial()
     .optional(),
@@ -731,9 +734,16 @@ export const ViewMapCommand = z.object({
 export const TrailUpsertCommand = z.object({
   ...base,
   kind: z.literal('trail.upsert'),
-  trail: TrailSchema.omit({ kind: true, fade: true, moverId: true }).extend({
+  trail: TrailSchema.omit({ kind: true, fade: true, moverId: true, secret: true, notes: true }).extend({
     id: z.string().nullable(),
     kind: z.enum(['tracks', 'road']).optional(),
+    /** Road only: a secret road (#197). */
+    secret: z.boolean().optional(),
+    /** A note without an id is new; the server assigns one. */
+    notes: z
+      .array(TrailNoteSchema.omit({ id: true }).extend({ id: z.string().min(1).max(40).optional() }))
+      .max(12)
+      .optional(),
   }),
 });
 

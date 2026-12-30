@@ -543,6 +543,37 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   non-empty; `ui.routeDraft.send` makes the next map click the destination.
   The integration `retinues` upsert keeps `playerVisibility`/`controllers`
   when the body omits them, so a re-seed does not wipe what the DM set.
+- **Secret roads and trail notes (#197).** A road with `secret: true` is a
+  road for movers and tracks for players. Ask `isPublicRoad` / `isSecretRoad`
+  (shared `domain.ts`), never `trail.kind === 'road'`, when the question is
+  "do players see this" or "is this found": the filter sends only public
+  roads in `mapState.trails`, and `evaluateTrails`, the search path and
+  `computeTrailSigns` treat a secret road like tracks (its `gate` applies,
+  signs carry `route: true` so the client words them as a route).
+  `roadIndex(trails, { secret })` leaves secret roads out by default, which
+  is what keeps them out of party routing on the server (`exploredRoute`) and
+  in the client (`journeyWorld`); `planRoute` passes
+  `secret: group.secretRoads`. That group flag is off by default on purpose:
+  a group the players command or can watch would trace the hidden way for
+  them, and the filter blanks the flag for players.
+  `Trail.notes` (`{id, text, gate}`, tracks and secret roads alike) are what
+  a finder can tell, tier by tier. A note is only read at a cell the
+  character has found, and is then known of the whole trail: the ids are
+  stored on that cell's `TrailDiscovery.notes` and `computeTrailSigns`
+  unions them per trail into `TrailSign.notes` (texts). Passive and auto
+  note gates open in `evaluateTrails`; a rolled hex search opens any skill
+  gate of its skill, on a cell found now or earlier (`noteTrailCell`).
+  Because notes land on rows that may predate the operation, undo cannot just
+  delete new rows: take `snapshotTrailNotes(runtime)` before anything that
+  runs `evaluateTrails` inside an undoable operation and call what it returns
+  in the undo. Delivery (`deliverTrailFinds`): `trail.found` to everyone for
+  a new cell, and per note a `discovery` log line plus a `trail.note` event
+  for the DM and the character's own seat only.
+- **Trails are found along the walk, not only at the stop (#197).**
+  `performTravel` hands each PC's walked hexes to `afterPartyMoved` →
+  `evaluateTrails(..., walked)`, so tracks or a secret road crossed in the
+  middle of a routed move are found at the crossing. A teleport passes no
+  path. Content clues are still evaluated only where the party stops.
 - **Seeding from the wiki:** `scripts/seed-retinues.mjs` + `scripts/retinues.json`
   upsert retinues (`POST /api/integration/.../retinues`) and members
   (`POST .../tokens`, matched by label; `at` / `routeTo` resolve content
