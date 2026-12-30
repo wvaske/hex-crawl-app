@@ -17,6 +17,7 @@ import {
   type EdgeDifficulty,
   type FogState,
   type HexCoord,
+  type Gate,
   type TrailNote,
 } from '@hexcrawl/shared';
 import { activeMap, useSession } from '../stores/session.js';
@@ -754,24 +755,25 @@ const TRAIL_SKILLS = ['survival', 'nature', 'perception', 'investigation'] as co
 interface NoteDraft {
   id?: string;
   text: string;
-  skill: 'auto' | (typeof TRAIL_SKILLS)[number];
+  /** 'manual' and skills outside the tool's list only come from a stored gate. */
+  skill: string;
   dc: string;
   mode: 'passive' | 'active';
+  /**
+   * The gate as stored, kept until the DM changes who can tell. The three
+   * fields above cannot say everything a gate can (a manual gate, a reach
+   * beyond the hex), and saving an unrelated edit must not rewrite it.
+   */
+  gate?: Gate;
 }
 
 const FIRST_ROUTE_NOTE = 'An unmarked travel route crosses your path.';
 
 function noteDraft(n: TrailNote): NoteDraft {
-  if (n.gate.kind !== 'skill') return { id: n.id, text: n.text, skill: 'auto', dc: '12', mode: 'passive' };
-  return {
-    id: n.id,
-    text: n.text,
-    skill: (TRAIL_SKILLS as readonly string[]).includes(n.gate.skill)
-      ? (n.gate.skill as (typeof TRAIL_SKILLS)[number])
-      : 'survival',
-    dc: String(n.gate.dc),
-    mode: n.gate.mode,
-  };
+  if (n.gate.kind !== 'skill') {
+    return { id: n.id, text: n.text, skill: n.gate.kind, dc: '12', mode: 'passive', gate: n.gate };
+  }
+  return { id: n.id, text: n.text, skill: n.gate.skill, dc: String(n.gate.dc), mode: n.gate.mode, gate: n.gate };
 }
 
 function TrailOptions() {
@@ -850,10 +852,14 @@ function TrailOptions() {
               .map((n) => ({
                 id: n.id,
                 text: n.text.trim(),
+                // Untouched: exactly the gate it had.
                 gate:
-                  n.skill === 'auto'
+                  n.gate ??
+                  (n.skill === 'auto'
                     ? { kind: 'auto' as const }
-                    : { kind: 'skill' as const, skill: n.skill, dc: clampDc(n.dc), maxDistance: 0, mode: n.mode },
+                    : n.skill === 'manual'
+                      ? { kind: 'manual' as const }
+                      : { kind: 'skill' as const, skill: n.skill, dc: clampDc(n.dc), maxDistance: 0, mode: n.mode }),
               }))
           : [],
       },
@@ -950,8 +956,15 @@ function TrailOptions() {
             Notes for the finder
           </p>
           {notes.map((n, i) => {
+            // Editing the text keeps the stored gate; changing who can tell
+            // replaces it with what the fields now say.
             const patch = (p: Partial<NoteDraft>) =>
-              setNotes(notes.map((x, k) => (k === i ? { ...x, ...p } : x)));
+              setNotes(
+                notes.map((x, k) =>
+                  k === i ? { ...x, ...p, gate: 'text' in p ? x.gate : undefined } : x,
+                ),
+              );
+            const listed = (TRAIL_SKILLS as readonly string[]).includes(n.skill);
             return (
               <div key={i} className="space-y-1 rounded border border-ink-700 p-1">
                 <textarea
@@ -966,8 +979,8 @@ function TrailOptions() {
                   <select
                     className="flex-1 min-w-0 bg-ink-950 border border-ink-600 rounded px-1 py-0.5 cursor-pointer capitalize"
                     value={n.skill}
-                    onChange={(e) => patch({ skill: e.target.value as NoteDraft['skill'] })}
-                    title="Who can tell: anyone who finds the stretch, or a skill check"
+                    onChange={(e) => patch({ skill: e.target.value })}
+                    title="Who can tell: anyone who finds the stretch, a skill check, or nobody until the DM says so"
                   >
                     <option value="auto">Anyone</option>
                     {TRAIL_SKILLS.map((s) => (
@@ -975,8 +988,12 @@ function TrailOptions() {
                         {s}
                       </option>
                     ))}
+                    {!listed && n.skill !== 'auto' && n.skill !== 'manual' && (
+                      <option value={n.skill}>{n.skill}</option>
+                    )}
+                    <option value="manual">Nobody (DM only)</option>
                   </select>
-                  {n.skill !== 'auto' && (
+                  {n.skill !== 'auto' && n.skill !== 'manual' && (
                     <>
                       <input
                         type="number"
