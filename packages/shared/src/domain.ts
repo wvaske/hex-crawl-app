@@ -322,6 +322,22 @@ export const GroupControllerSchema = z.object({
 });
 export type GroupController = z.infer<typeof GroupControllerSchema>;
 
+/**
+ * A group's standing journey (#198): the route its members run. A new member
+ * picks it up from where it stands, so feeding a route with a fresh caravan
+ * is one call. Waypoints are in `mapId`'s grid; a member on a connected map
+ * gets them restated in its own.
+ */
+export const GroupJourneySchema = z.object({
+  mapId: z.string(),
+  /** Where new members appear when the spawner names no place. */
+  start: z.object({ q: z.number().int(), r: z.number().int() }).nullable().default(null),
+  waypoints: z.array(z.object({ q: z.number().int(), r: z.number().int() })).min(1).max(50),
+  /** Members patrol it (loop) rather than stop at the end. */
+  loop: z.boolean().default(false),
+});
+export type GroupJourney = z.infer<typeof GroupJourneySchema>;
+
 export const RetinueSchema = z.object({
   id: z.string().min(1).max(40),
   name: z.string().min(1).max(60),
@@ -348,6 +364,8 @@ export const RetinueSchema = z.object({
    * players command or can watch would trace the hidden way for them.
    */
   secretRoads: z.boolean().default(false),
+  /** DM only: the journey new members inherit (#198); null = none. */
+  journey: GroupJourneySchema.nullable().default(null),
 });
 export type Retinue = z.infer<typeof RetinueSchema>;
 

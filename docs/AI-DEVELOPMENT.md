@@ -574,6 +574,29 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   `evaluateTrails(..., walked)`, so tracks or a secret road crossed in the
   middle of a routed move are found at the crossing. A teleport passes no
   path. Content clues are still evaluated only where the party stops.
+- **Standing journeys (#198).** A group stores `journey: {mapId, start,
+  waypoints, loop}` (DM only: the filter nulls it for players). It is a
+  template, not a live link: `followGroupJourney(runtime, token)`
+  (`engine/travellers.ts`) copies it onto ONE token, and nothing follows a
+  later edit until `group.reroute` does it on purpose (one undo entry). A
+  member standing at `start` walks all of it; any other picks up the leg it
+  stands on (`remainingWaypoints`, shared `rules/journey.ts`: within
+  `JOURNEY_LEG_SLACK` hexes of detour from the line between two waypoints,
+  ties to the later leg). A patrol keeps the whole circuit as its
+  `waypoints` because the loop re-plans through them. Waypoints are restated
+  with `convertHex` for a member on a connected map. Who inherits:
+  `token.create` only with `journey: true` (the token manager's "Add member
+  on route"; an ordinary add stays put), and the integration `tokens`
+  endpoint for a NEW token whose body has no `routeTo` (`routeTo: []` means
+  no route). That endpoint also places a new member at `journey.start` when
+  it is given no position, and `labelSeries: true` always creates the next
+  of a numbered series, counting labels on every map because movers change
+  maps. A new token in a group copies `playerVisible` /
+  `visibleThroughFog` from a member the group already has, so a hidden
+  caravan cannot gain a visible member by omission; with no member to copy,
+  `visibleThroughFog` defaults on only for kind `retinue`. The integration
+  `retinues` upsert keeps `journey` when the body omits it, like the other
+  in-app settings.
 - **Seeding from the wiki:** `scripts/seed-retinues.mjs` + `scripts/retinues.json`
   upsert retinues (`POST /api/integration/.../retinues`) and members
   (`POST .../tokens`, matched by label; `at` / `routeTo` resolve content

@@ -25,6 +25,7 @@ import {
   journeyMph,
   minutesPerHex,
   planJourney,
+  remainingWaypoints,
   resolveTravelMode,
   roadIndex,
   stepCost,
@@ -531,4 +532,52 @@ export function planRoute(
     token,
     waypoints,
   );
+}
+
+/**
+ * A group's standing journey as one member would walk it (#198): the
+ * waypoints still ahead of the token, in its own map's grid, and the route
+ * through them. Null when its group has no journey, or the journey's map is
+ * gone or not connected to the one the token stands on.
+ */
+export function groupJourneyFor(
+  runtime: CampaignRuntime,
+  token: Token,
+): { route: HexCoord[]; waypoints: HexCoord[]; loop: boolean } | null {
+  const journey = retinueOf(runtime, token)?.journey;
+  const map = runtime.maps.get(token.mapId);
+  if (!journey || !map || !runtime.maps.has(journey.mapId)) return null;
+  const restate = (h: HexCoord): HexCoord | null =>
+    journey.mapId === token.mapId ? h : convertHex(runtime.maps, journey.mapId, token.mapId, h);
+  const all: HexCoord[] = [];
+  for (const w of journey.waypoints) {
+    const hex = restate(w);
+    if (!hex) return null;
+    all.push(hex);
+  }
+  // A member standing at the start walks all of it; one dropped in part-way
+  // along picks up the leg it stands on.
+  const start = journey.start ? restate(journey.start) : null;
+  const atStart = !!start && start.q === token.q && start.r === token.r;
+  const ahead = atStart ? all : remainingWaypoints(token, all);
+  // A patrol keeps the whole circuit as its waypoints (the loop re-plans
+  // through them); a one-way member keeps only what is still ahead.
+  return {
+    route: planRoute(runtime, map, token, ahead),
+    waypoints: journey.loop ? all : ahead,
+    loop: journey.loop,
+  };
+}
+
+/** Put a token on its group's standing journey. False when there is none to follow. */
+export function followGroupJourney(runtime: CampaignRuntime, token: Token): boolean {
+  const plan = groupJourneyFor(runtime, token);
+  if (!plan) return false;
+  runtime.updateToken(token.mapId, token.id, {
+    route: plan.route,
+    waypoints: plan.waypoints,
+    loop: plan.loop && plan.waypoints.length > 0,
+    travelCredit: 0,
+  });
+  return true;
 }

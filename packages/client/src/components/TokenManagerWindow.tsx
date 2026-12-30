@@ -871,6 +871,40 @@ function GroupEditor({
     members.every((t) => JSON.stringify(pick(t)) === JSON.stringify(pick(first!)));
   const onRoad = movers.filter((m) => m.retinueId === group.id && m.routeLeft > 0);
   const ownTravel = members.filter((t) => t.travelMode !== null || t.pace !== null).length;
+  const maps = useSession((s) => s.state?.maps ?? []);
+  // The standing journey (#198): what a new member walks.
+  const journey = group.journey;
+  const journeyMap = journey ? maps.find((m) => m.id === journey.mapId) : undefined;
+  const planned = members.filter((t) => t.kind === 'npc' && t.waypoints.length > 0);
+  const [journeyNote, setJourneyNote] = useState('');
+  const addOnRoute = () => {
+    if (!journey?.start) return;
+    // Next free number after the members already named "<group> N".
+    const stem = `${group.name} `.toLowerCase();
+    const taken = members
+      .map((t) => t.label.toLowerCase())
+      .filter((l) => l.startsWith(stem))
+      .map((l) => Number(l.slice(stem.length)))
+      .filter((n) => Number.isInteger(n));
+    const label = `${group.name} ${Math.max(0, ...taken) + 1}`.slice(0, 60);
+    send({
+      kind: 'token.create',
+      mapId: journey.mapId,
+      q: journey.start.q,
+      r: journey.start.r,
+      tokenKind: 'npc',
+      characterId: null,
+      label,
+      color: group.color,
+      glyph: '',
+      // A new member is seen the way the others are.
+      playerVisible: first ? first.playerVisible : group.kind === 'retinue',
+      visibleThroughFog: first ? first.visibleThroughFog : group.kind === 'retinue',
+      retinueId: group.id,
+      journey: true,
+    });
+    setJourneyNote(`Added ${label} at the start.`);
+  };
 
   return (
     <div>
@@ -929,6 +963,82 @@ function GroupEditor({
             )}
           </Field>
         </div>
+      </Section>
+
+      <Section title="Standing journey">
+        {journey ? (
+          <>
+            <p className="text-sm text-ink-200 mb-2">
+              {journey.waypoints.length} waypoint{journey.waypoints.length === 1 ? '' : 's'} on{' '}
+              {journeyMap?.name ?? 'a map that no longer exists'}
+              {journey.start && `, starting at ${journey.start.q},${journey.start.r}`}
+              {journey.loop && ', as a patrol'}. New members walk it from where they stand.
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                size="sm"
+                disabled={!journey.start || !journeyMap}
+                title="Create a member at the start of the journey and send it on its way"
+                onClick={addOnRoute}
+              >
+                ➕ Add member on route
+              </Button>
+              <Button
+                size="sm"
+                disabled={members.length === 0}
+                title="Put every member back on this journey, each from where it stands. Undoable."
+                onClick={() => send({ kind: 'group.reroute', groupId: group.id })}
+              >
+                🛤️ Re-route members
+              </Button>
+              <Button
+                size="sm"
+                title="Members already walking keep their routes"
+                onClick={() => {
+                  patch({ journey: null });
+                  setJourneyNote('');
+                }}
+              >
+                Clear journey
+              </Button>
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-ink-400 mb-2">
+            None yet. Route one member the way the group should travel, then copy its plan here. Every
+            member added after that sets out on it.
+          </p>
+        )}
+        {planned.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-2 text-xs text-ink-300">
+            <span>{journey ? 'Replace with the plan of' : 'Copy the plan of'}</span>
+            <Select
+              value=""
+              title="Uses this member's waypoints, and where it stands now as the start for new members"
+              onChange={(e) => {
+                const t = planned.find((x) => x.id === e.target.value);
+                if (!t) return;
+                patch({
+                  journey: {
+                    mapId: t.mapId,
+                    start: { q: t.q, r: t.r },
+                    waypoints: t.waypoints,
+                    loop: t.loop,
+                  },
+                });
+                setJourneyNote(`Copied from ${t.label || 'that member'}; new members start where it stands now.`);
+              }}
+            >
+              <option value="">a member…</option>
+              {planned.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label || '(unnamed)'} ({t.waypoints.length} waypoint{t.waypoints.length === 1 ? '' : 's'})
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
+        {journeyNote && <p className="text-[0.6875rem] text-brass-300 mt-1.5">{journeyNote}</p>}
       </Section>
 
       {first ? (
@@ -1355,6 +1465,7 @@ function NewGroup({ groups, go }: { groups: Retinue[]; go: (view: TokenManagerVi
             playerVisibility: null,
             controllers: [],
             secretRoads: false,
+            journey: null,
           },
         ],
       },

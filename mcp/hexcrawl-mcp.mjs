@@ -314,6 +314,71 @@ const TOOLS = [
     },
   },
   {
+    name: 'list_groups',
+    description:
+      'List the token groups in the campaign (retinues, armies, bands, caravans): id, name, kind, ' +
+      'travel mode and pace, and the standing journey (map, start hex, waypoints) that new ' +
+      'members inherit. Use a group id as retinueId in upsert_token.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'list_tokens',
+    description:
+      'List every token on one map: position, label, group (retinueId), route still to walk, ' +
+      'and DM-only settings. Use it to see which movers exist before adding one.',
+    inputSchema: {
+      type: 'object',
+      properties: { mapId: { type: 'string', description: 'Map id from list_maps' } },
+      required: ['mapId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'upsert_token',
+    description:
+      'Create or update an NPC token (a mover: a caravan, a patrol, a messenger), matched by ' +
+      '(mapId, label) case-insensitively. To put a new mover on a group\'s route, pass ' +
+      'retinueId and labelSeries: true with a base label ("Caravan"): it is always created, ' +
+      'numbered as the next of the series ("Caravan 7"), placed at the start of the group\'s ' +
+      'standing journey and sent along it. Without a group journey, give a position (q/r, or ' +
+      '`at` = the title of a location on the map) and optionally routeTo. Movers travel as the ' +
+      'campaign clock advances.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mapId: { type: 'string', description: 'Map id from list_maps' },
+        label: { type: 'string', description: 'Token name; with labelSeries, the base of the series' },
+        labelSeries: {
+          type: 'boolean',
+          description: 'Always create, appending the next free number to label.',
+        },
+        retinueId: { type: 'string', description: 'Group id from list_groups' },
+        q: { type: 'integer' },
+        r: { type: 'integer' },
+        at: { type: 'string', description: 'Title of a location on the map to stand on' },
+        routeTo: {
+          type: 'array',
+          description:
+            'Journey to plan: location titles or {q, r} hexes, in order. Omit on a new group ' +
+            'member to inherit the group journey; [] means no route.',
+          items: {},
+        },
+        travelMode: { type: 'string', description: 'foot, horse, wagon, ship, or a custom mode id' },
+        pace: { type: 'string', enum: ['fast', 'normal', 'careful'] },
+        playerVisible: { type: 'boolean', description: 'false hides it from players entirely' },
+        visibleThroughFog: { type: 'boolean' },
+        note: { type: 'string', description: 'DM-only orders or cargo note. NEVER sent to players.' },
+        loop: { type: 'boolean', description: 'Patrol: repeat the route' },
+        layTracks: { type: 'boolean', description: 'Leave fading tracks players can find' },
+        observe: { type: 'boolean' },
+        observation: { type: 'integer' },
+        encounterEveryMiles: { type: 'number' },
+      },
+      required: ['mapId', 'label'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'generate_settlement_clues',
     description:
       'Auto-generate the standard set of sensory discovery clues (smoke on the horizon, road ' +
@@ -342,6 +407,12 @@ async function callTool(name, args) {
       return api('DELETE', `/content/${encodeURIComponent(args.contentId)}`);
     case 'upsert_trail':
       return api('POST', '/trails', args);
+    case 'list_groups':
+      return api('GET', '/retinues');
+    case 'list_tokens':
+      return api('GET', `/maps/${encodeURIComponent(args.mapId)}/tokens`);
+    case 'upsert_token':
+      return api('POST', '/tokens', args);
     case 'generate_settlement_clues':
       return api('POST', '/generate-settlement-clues', args);
     default:

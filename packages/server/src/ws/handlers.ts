@@ -68,6 +68,7 @@ import { rerollWeatherForNewDay, setWeather, weatherLogText } from '../engine/we
 import {
   advanceTravellers,
   planRoute,
+  followGroupJourney,
   pruneTracks,
   restoreTravellers,
   retinueOf,
@@ -459,6 +460,8 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       token.glyph = token.glyph || character.glyph;
     }
     ctx.runtime.createToken(token);
+    // A new member can start on its group's standing journey (#198).
+    if (cmd.journey && token.kind === 'npc') followGroupJourney(ctx.runtime, token);
     // The first PC on the board establishes where "the party" stands, so
     // lingering time is credited from the moment they exist.
     if (token.kind === 'pc' && !ctx.runtime.campaign.time.partyHex) {
@@ -511,6 +514,7 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
     const group = rt.campaign.settings.retinues.find((g) => g.id === cmd.groupId);
     if (!group) throw new Error('Group not found');
     const g = cmd.group ?? {};
+    if (g.journey && !rt.maps.has(g.journey.mapId)) throw new Error('Map not found');
     // What a member copies from its group follows the group; what it inherits
     // when unset (mode, pace) goes back to inheriting.
     const shared: Partial<Token> = { ...cmd.members };
@@ -555,6 +559,40 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
             },
           });
         }
+        for (const { id, prev } of before) {
+          const now = runtime.findToken(id);
+          if (now) runtime.updateToken(now.mapId, id, prev);
+        }
+      },
+    });
+  }) as Handler,
+
+  'group.reroute': ((cmd: Extract<ClientCommand, { kind: 'group.reroute' }>, ctx: Ctx) => {
+    requireDm(ctx);
+    const rt = ctx.runtime;
+    const group = rt.campaign.settings.retinues.find((g) => g.id === cmd.groupId);
+    if (!group) throw new Error('Group not found');
+    if (!group.journey) throw new Error('This group has no journey to follow');
+    const before: { id: string; prev: Partial<Token> }[] = [];
+    for (const state of rt.mapStates.values()) {
+      for (const token of [...state.tokens.values()]) {
+        if (token.retinueId !== group.id || token.kind !== 'npc') continue;
+        const prev = {
+          route: token.route,
+          waypoints: token.waypoints,
+          loop: token.loop,
+          travelCredit: token.travelCredit,
+        };
+        if (followGroupJourney(rt, token)) before.push({ id: token.id, prev });
+      }
+    }
+    const n = before.length;
+    if (n === 0) throw new Error('No member can reach that journey from the map it is on');
+    rt.pushUndo({
+      at: Date.now(),
+      kind: 'group.reroute',
+      description: `put ${group.name} back on their old routes (${n} token${n === 1 ? '' : 's'})`,
+      run: (runtime) => {
         for (const { id, prev } of before) {
           const now = runtime.findToken(id);
           if (now) runtime.updateToken(now.mapId, id, prev);

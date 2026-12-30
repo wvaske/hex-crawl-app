@@ -147,10 +147,11 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
       ...full.campaign,
       settings: {
         ...full.campaign.settings,
-        // That a group knows the secret roads is itself a secret (#197).
+        // That a group knows the secret roads is itself a secret (#197), and
+        // its standing journey (#198) is the DM's plan, not the players'.
         retinues: [...groups.values()]
           .filter((g) => knownGroups.has(g.id))
-          .map((g) => ({ ...g, secretRoads: false })),
+          .map((g) => ({ ...g, secretRoads: false, journey: null })),
         plugins: Object.fromEntries(
           Object.entries(full.campaign.settings.plugins ?? {}).map(([id, p]) => [
             id,

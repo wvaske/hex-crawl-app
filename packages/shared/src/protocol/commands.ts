@@ -21,6 +21,7 @@ import {
   TokenKindSchema,
   TrailSchema,
   TrailNoteSchema,
+  GroupJourneySchema,
   RetinueSchema,
   GroupKindSchema,
   GroupVisibilitySchema,
@@ -316,6 +317,8 @@ export const TokenCreateCommand = z.object({
   pace: TravelPaceSchema.nullable().optional(),
   visibleThroughFog: z.boolean().optional(),
   note: z.string().max(300).optional(),
+  /** Start the new member on its group's standing journey (#198). */
+  journey: z.boolean().optional(),
 });
 
 export const TokenUpdateCommand = z.object({
@@ -376,6 +379,8 @@ export const GroupUpdateCommand = z.object({
       controllers: z.array(GroupControllerSchema).max(20),
       /** Members route along secret roads (#197). */
       secretRoads: z.boolean(),
+      /** The journey new members inherit (#198); null clears it. */
+      journey: GroupJourneySchema.nullable(),
     })
     .partial()
     .optional(),
@@ -395,6 +400,17 @@ export const GroupUpdateCommand = z.object({
       note: true,
     })
     .optional(),
+});
+
+/**
+ * DM: put every member of a group back on the group's standing journey
+ * (#198), each from where it stands. Changing the journey does not re-route
+ * members already walking; this does, on purpose.
+ */
+export const GroupRerouteCommand = z.object({
+  ...base,
+  kind: z.literal('group.reroute'),
+  groupId: z.string(),
 });
 
 /**
@@ -960,6 +976,7 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   TokenCreateCommand,
   TokenUpdateCommand,
   GroupUpdateCommand,
+  GroupRerouteCommand,
   TokenRouteCommand,
   TokenReportCommand,
   TokenMoveCommand,
