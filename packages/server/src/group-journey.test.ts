@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { filterStateForViewer, remainingWaypoints, seededRng } from '@hexcrawl/shared';
+import { filterStateForViewer, nextSeriesLabel, remainingWaypoints, seededRng } from '@hexcrawl/shared';
 import type { ClientCommand, Token } from '@hexcrawl/shared';
 import { createTestDb } from './db/index.js';
 import { Store } from './state/store.js';
@@ -78,6 +78,18 @@ describe('remainingWaypoints', () => {
   it('moves on from a waypoint it stands exactly on', () => {
     expect(remainingWaypoints({ q: 4, r: 0 }, WAYPOINTS)).toEqual(WAYPOINTS.slice(1));
     expect(remainingWaypoints({ q: 4, r: 4 }, WAYPOINTS)).toEqual(WAYPOINTS.slice(2));
+  });
+});
+
+describe('nextSeriesLabel', () => {
+  it('counts after the highest number in use, ignoring case and other names', () => {
+    expect(nextSeriesLabel('Caravan', [])).toBe('Caravan 1');
+    expect(nextSeriesLabel('Caravan', ['caravan 2', 'Caravan 6', 'Caravan guard', 'Caravan 3b', 'Wagon 9'])).toBe('Caravan 7');
+  });
+  it('rolls over to another digit without losing the number', () => {
+    const base = 'B'.repeat(58);
+    expect(nextSeriesLabel(base, [`${base} 9`])).toBe(`${'B'.repeat(57)} 1`);
+    expect(nextSeriesLabel(base, [`${base} 9`]).length).toBeLessThanOrEqual(60);
   });
 });
 
@@ -206,6 +218,15 @@ describe('spawning through the integration API', () => {
     create(3, 3, 'Caravan 6');
     const res = await (await post('/tokens', { mapId, label: 'Caravan', labelSeries: true, retinueId: 'caravans' })).json() as Json;
     expect(res.label).toBe('Caravan 7');
+  });
+
+  it('a long base label keeps its number, and keeps counting', async () => {
+    const base = 'A'.repeat(60);
+    const a = await (await post('/tokens', { mapId, label: base, labelSeries: true, retinueId: 'caravans' })).json() as Json;
+    const b = await (await post('/tokens', { mapId, label: base, labelSeries: true, retinueId: 'caravans' })).json() as Json;
+    expect(a.label).toBe(`${'A'.repeat(58)} 1`);
+    expect(b.label).toBe(`${'A'.repeat(58)} 2`);
+    expect(a.label.length).toBeLessThanOrEqual(60);
   });
 
   it('routeTo: [] means no route, and an explicit place wins over the start', async () => {

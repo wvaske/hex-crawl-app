@@ -19,6 +19,7 @@ import {
   PACE_LABEL,
   formatDuration,
   groupPlayerVisibility,
+  nextSeriesLabel,
   journeyMph,
   minutesPerHex,
   resolveTravelMode,
@@ -923,13 +924,7 @@ function GroupEditor({
   const addOnRoute = () => {
     if (!journey?.start) return;
     // Next free number after the members already named "<group> N".
-    const stem = `${group.name} `.toLowerCase();
-    const taken = members
-      .map((t) => t.label.toLowerCase())
-      .filter((l) => l.startsWith(stem))
-      .map((l) => Number(l.slice(stem.length)))
-      .filter((n) => Number.isInteger(n));
-    const label = `${group.name} ${Math.max(0, ...taken) + 1}`.slice(0, 60);
+    const label = nextSeriesLabel(group.name, members.map((t) => t.label));
     send({
       kind: 'token.create',
       mapId: journey.mapId,
@@ -940,8 +935,11 @@ function GroupEditor({
       label,
       color: group.color,
       glyph: '',
-      // A new member is seen the way the others are.
-      playerVisible: first ? first.playerVisible : group.kind === 'retinue',
+      // A new member is seen the way the others are. With nobody to copy it
+      // is an ordinary token (shown where the party can see); only a
+      // retinue shows through the fog. Hiding it outright is the DM's call:
+      // a hidden token is hidden even from a player who commands the group.
+      playerVisible: first ? first.playerVisible : true,
       visibleThroughFog: first ? first.visibleThroughFog : group.kind === 'retinue',
       retinueId: group.id,
       journey: true,

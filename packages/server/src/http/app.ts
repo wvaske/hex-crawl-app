@@ -14,6 +14,7 @@ import {
   GateSchema,
   TrailNoteSchema,
   convertHex,
+  nextSeriesLabel,
   RetinueSchema,
   pixelToHex,
   seededRng,
@@ -1062,17 +1063,11 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
     };
     if (input.labelSeries) {
       // Numbers already used anywhere in the campaign: movers change maps.
-      const stem = input.label.toLowerCase();
-      let highest = 0;
+      const labels: string[] = [];
       for (const state of runtime.mapStates.values()) {
-        for (const t of state.tokens.values()) {
-          const low = t.label.toLowerCase();
-          if (!low.startsWith(`${stem} `)) continue;
-          const num = Number(low.slice(stem.length + 1));
-          if (Number.isInteger(num) && num > highest) highest = num;
-        }
+        for (const t of state.tokens.values()) labels.push(t.label);
       }
-      input.label = `${input.label} ${highest + 1}`.slice(0, 60);
+      input.label = nextSeriesLabel(input.label, labels);
     }
     const existing = input.labelSeries
       ? undefined
