@@ -57,11 +57,15 @@ describe('journey planner', () => {
   });
 
   it('indexes only road trails and knows every built-in mode\'s medium', () => {
-    const idx = roadIndex([
-      { id: 'a', mapId: 'm', name: 'r', glyph: '', dmNotes: '', gate: { kind: 'auto' }, cells: [{ q: 0, r: 0 }, { q: 1, r: 0 }], kind: 'road', fade: null, moverId: null },
-      { id: 'b', mapId: 'm', name: 't', glyph: '', dmNotes: '', gate: { kind: 'auto' }, cells: [{ q: 5, r: 5 }, { q: 6, r: 5 }], kind: 'tracks', fade: null, moverId: null },
-    ]);
+    const trails = [
+      { id: 'a', mapId: 'm', name: 'r', glyph: '', dmNotes: '', gate: { kind: 'auto' as const }, cells: [{ q: 0, r: 0 }, { q: 1, r: 0 }], kind: 'road' as const, fade: null, moverId: null, secret: false, notes: [] },
+      { id: 'b', mapId: 'm', name: 't', glyph: '', dmNotes: '', gate: { kind: 'auto' as const }, cells: [{ q: 5, r: 5 }, { q: 6, r: 5 }], kind: 'tracks' as const, fade: null, moverId: null, secret: false, notes: [] },
+      { id: 'c', mapId: 'm', name: 's', glyph: '', dmNotes: '', gate: { kind: 'auto' as const }, cells: [{ q: 8, r: 8 }, { q: 9, r: 8 }], kind: 'road' as const, fade: null, moverId: null, secret: true, notes: [] },
+    ];
+    const idx = roadIndex(trails);
     expect([...idx].sort()).toEqual(['0,0', '1,0']);
+    // A secret road (#197) is a road only to those who know it.
+    expect([...roadIndex(trails, { secret: true })].sort()).toEqual(['0,0', '1,0', '8,8', '9,8']);
     expect(TRAVEL_MODES.find((m) => m.id === 'ship')!.medium).toBe('water');
     expect(travelModes([{ id: 'g', name: 'Griffon', mph: 12, medium: 'air' }]).at(-1)!.medium).toBe('air');
   });

@@ -343,6 +343,11 @@ export const RetinueSchema = z.object({
   playerVisibility: GroupVisibilitySchema.nullable().default(null),
   /** Player characters who may command the members, and how. */
   controllers: z.array(GroupControllerSchema).max(20).default([]),
+  /**
+   * Members route along secret roads (#197). Off by default: a group the
+   * players command or can watch would trace the hidden way for them.
+   */
+  secretRoads: z.boolean().default(false),
 });
 export type Retinue = z.infer<typeof RetinueSchema>;
 
@@ -1177,6 +1182,21 @@ export type LogEntry = z.infer<typeof LogEntrySchema>;
 // ---------------------------------------------------------------------------
 
 /**
+ * Something a character can tell about a trail once they have found a
+ * stretch of it (#197): "wagon ruts, heavily laden", "the boot nails are
+ * set in a claw pattern". Each note has its own gate, so one trail reads
+ * differently to a ranger and to a wizard — the tiers of a clue.
+ */
+export const TrailNoteSchema = z.object({
+  id: z.string().min(1).max(40),
+  /** Player-facing text. */
+  text: z.string().min(1).max(500),
+  /** Measured from the character to a cell of the trail they have found. */
+  gate: GateSchema,
+});
+export type TrailNote = z.infer<typeof TrailNoteSchema>;
+
+/**
  * A trail: one ordered path of cells (tracks, footprints, a blazed route).
  * Standing on a cell "pushes" the party along: the walker learns the
  * direction to the next and previous cells, never the whole path.
@@ -1211,8 +1231,27 @@ export const TrailSchema = z.object({
    * ground they know — and the router prefers them (see `rules/journey.ts`).
    */
   kind: z.enum(['tracks', 'road']).default('tracks'),
+  /**
+   * A secret road (#197; only meaningful on `kind: 'road'`): a travel way for
+   * the movers whose group knows it, and tracks for everyone else. Players
+   * never receive it as a road and the party's routing ignores it; characters
+   * find it cell by cell through `gate`, like tracks.
+   */
+  secret: z.boolean().default(false),
+  /** What a finder can tell about it, tier by tier. */
+  notes: z.array(TrailNoteSchema).max(12).default([]),
 });
 export type Trail = z.infer<typeof TrailSchema>;
+
+/** A road everyone travels and sees: `road` and not `secret`. */
+export function isPublicRoad(trail: Pick<Trail, 'kind' | 'secret'>): boolean {
+  return trail.kind === 'road' && !trail.secret;
+}
+
+/** A road only its users know of: found like tracks, never drawn for players. */
+export function isSecretRoad(trail: Pick<Trail, 'kind' | 'secret'>): boolean {
+  return trail.kind === 'road' && Boolean(trail.secret);
+}
 
 /** One character's knowledge of one trail cell. */
 export const TrailDiscoverySchema = z.object({
@@ -1221,6 +1260,8 @@ export const TrailDiscoverySchema = z.object({
   cellIndex: z.number().int(),
   characterId: z.string(),
   at: z.number(),
+  /** Ids of the trail's notes this character made out at this cell (#197). */
+  notes: z.array(z.string()).default([]),
 });
 export type TrailDiscovery = z.infer<typeof TrailDiscoverySchema>;
 
@@ -1240,6 +1281,10 @@ export const TrailSignSchema = z.object({
   backwardAngle: z.number().nullable(),
   /** When the tracks were made (clock minutes), for "about two days old". */
   at: z.number().nullable().default(null),
+  /** A hidden way rather than tracks: the client words it as a route (#197). */
+  route: z.boolean().default(false),
+  /** Texts of the trail's notes this character has made out, in the trail's order. */
+  notes: z.array(z.string()).default([]),
 });
 export type TrailSign = z.infer<typeof TrailSignSchema>;
 

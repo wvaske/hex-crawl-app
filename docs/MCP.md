@@ -306,6 +306,28 @@ same upsert-by-title pattern as locations.
 }
 ```
 
+`kind: "road"` makes it a travel way: movers prefer it and players see the
+stretch on ground they know. Add `secret: true` for a secret road, which only
+groups that know the secret roads travel and which players find cell by cell,
+like tracks. `notes` is what a finder can tell about a trail, in tiers:
+
+```json
+{
+  "mapId": "4wkAfquT_v",
+  "name": "The quiet way",
+  "kind": "road",
+  "secret": true,
+  "cells": [{ "q": 0, "r": 0 }, { "q": 1, "r": 0 }, { "q": 2, "r": -1 }],
+  "notes": [
+    { "text": "An unmarked travel route crosses your path.", "gate": { "kind": "auto" } },
+    { "text": "Wagon ruts, heavily laden.", "gate": { "kind": "skill", "skill": "survival", "dc": 14, "maxDistance": 0, "mode": "passive" } }
+  ]
+}
+```
+
+Notes are matched by text on a re-run, so characters keep what they already
+read. Omit `secret` or `notes` to leave them as they are.
+
 `cells` is the ordered hex path (axial q/r), at least 2 cells. There is
 currently no `list_trails`/read endpoint in the integration API — see
 [Troubleshooting](#troubleshooting).

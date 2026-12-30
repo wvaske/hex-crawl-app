@@ -1757,6 +1757,26 @@ export class CanvasEngine {
         else line.lineTo(pts[i]!.x, pts[i]!.y);
       }
       line.stroke({ width: Math.max(2, size * 0.16), color: 0x2a2217, alpha: 0.55 });
+      if (trail.secret) {
+        // A secret road (#197) only ever reaches the DM: the same casing with
+        // a broken violet centre, so it cannot be taken for a public road.
+        const dash = Math.max(4, size * 0.22);
+        for (let i = 1; i < pts.length; i++) {
+          if (hexDistance(trail.cells[i - 1]!, trail.cells[i]!) !== 1) continue;
+          const a = pts[i - 1]!;
+          const b = pts[i]!;
+          const len = Math.hypot(b.x - a.x, b.y - a.y);
+          for (let d = 0; d < len; d += dash * 2) {
+            const t0 = d / len;
+            const t1 = Math.min(1, (d + dash) / len);
+            line.moveTo(a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0);
+            line.lineTo(a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1);
+          }
+        }
+        line.stroke({ width: Math.max(1, size * 0.09), color: 0xc4a3ff, alpha: 0.95 });
+        this.pinsC.addChild(line);
+        continue;
+      }
       for (let i = 0; i < pts.length; i++) {
         const adjacent = i > 0 && hexDistance(trail.cells[i - 1]!, trail.cells[i]!) === 1;
         if (i === 0 || !adjacent) line.moveTo(pts[i]!.x, pts[i]!.y);

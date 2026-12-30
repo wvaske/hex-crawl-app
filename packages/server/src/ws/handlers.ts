@@ -2,6 +2,7 @@ import { nanoid } from 'nanoid';
 import type {
   ClientCommand,
   Clue,
+  Gate,
   Content,
   HexCoord,
   RollDetail,
@@ -36,6 +37,8 @@ import {
   formatDuration,
   GridStyleSchema,
   hexDistance,
+  isPublicRoad,
+  isSecretRoad,
   INHERITABLE_MAP_FIELDS,
   placementWouldCycle,
   convertHex,
@@ -58,7 +61,7 @@ import type { Hub } from './hub.js';
 import { applyAutoReveal } from '../engine/fog.js';
 import { evaluateKnowledge, type NewDiscovery } from '../engine/knowledge.js';
 import { deliverDiscoveries as deliver } from '../engine/deliver.js';
-import { evaluateTrails, trailBearings, type TrailFind } from '../engine/trails.js';
+import { evaluateTrails, noteTrailCell, trailBearings, type TrailFind } from '../engine/trails.js';
 import { generateSettlementClues } from '../engine/settlements.js';
 import { rollEncounter } from '../engine/encounters.js';
 import { rerollWeatherForNewDay, setWeather, weatherLogText } from '../engine/weather.js';
@@ -1312,12 +1315,19 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
   'trail.upsert': ((cmd: Extract<ClientCommand, { kind: 'trail.upsert' }>, ctx: Ctx) => {
     requireDm(ctx);
     const prior = cmd.trail.id ? ctx.runtime.findTrail(cmd.trail.id) : null;
+    const kind = cmd.trail.kind ?? 'tracks';
     const trail = {
       ...cmd.trail,
       id: cmd.trail.id ?? nanoid(10),
-      kind: cmd.trail.kind ?? 'tracks',
+      kind,
       fade: prior?.fade ?? null,
       moverId: prior?.moverId ?? null,
+      // Secret is a road's property (#197); tracks are hidden by nature.
+      secret: kind === 'road' && (cmd.trail.secret ?? prior?.secret ?? false),
+      // An omitted list keeps the notes; a note without an id is new.
+      notes: cmd.trail.notes
+        ? cmd.trail.notes.map((n) => ({ ...n, id: n.id ?? nanoid(8) }))
+        : (prior?.notes ?? []),
     };
     if (!ctx.runtime.maps.has(trail.mapId)) throw new Error('Map not found');
     ctx.runtime.upsertTrail(trail);
@@ -1807,6 +1817,7 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
     const logBefore = new Set(ctx.runtime.log.map((e) => e.id));
     const discoveriesBefore = new Set(ctx.runtime.discoveries.keys());
     const trailFindsBefore = new Set(ctx.runtime.trailDiscoveries.keys());
+    const restoreTrailNotes = snapshotTrailNotes(ctx.runtime);
     const tick = runTravellers(ctx, before, time.minutes);
     if (tick.moves.length || tick.prunes.length) {
       const newLog = ctx.runtime.log.filter((e) => !logBefore.has(e.id)).map((e) => e.id);
@@ -1822,6 +1833,7 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
           rt.setTime(timeBefore);
           for (const id of newDiscoveries) rt.revokeDiscovery(id);
           for (const id of newTrailFinds) rt.deleteTrailDiscovery(id);
+          restoreTrailNotes(rt);
           restoreTravellers(rt, tick);
           rt.deleteLogEntries(newLog);
         },
@@ -2048,7 +2060,13 @@ function hexLocationLabel(
 }
 
 /** Fog auto-reveal + knowledge evaluation after a PC token appears or moves. */
-function afterPartyMoved(ctx: Ctx, mapId: string, token: Token): FogDelta {
+function afterPartyMoved(
+  ctx: Ctx,
+  mapId: string,
+  token: Token,
+  /** The hexes this token just travelled through, so a trail crossed on the way is noticed. */
+  walked: HexCoord[] = [],
+): FogDelta {
   const map = ctx.runtime.maps.get(mapId);
   if (!map) return [];
   let revealed: FogDelta = [];
@@ -2057,15 +2075,76 @@ function afterPartyMoved(ctx: Ctx, mapId: string, token: Token): FogDelta {
   }
   if (token.characterId) {
     deliverDiscoveries(ctx, evaluateKnowledge(ctx.runtime, mapId, [token.characterId]));
-    deliverTrailFinds(ctx, evaluateTrails(ctx.runtime, mapId, [token.characterId]));
+    deliverTrailFinds(
+      ctx,
+      evaluateTrails(
+        ctx.runtime,
+        mapId,
+        [token.characterId],
+        walked.length ? new Map([[token.characterId, walked]]) : null,
+      ),
+    );
   }
   return revealed;
 }
 
 function deliverTrailFinds(ctx: Ctx, finds: TrailFind[]): void {
   for (const f of finds) {
-    ctx.hub.sendTo(ctx.runtime, { type: 'event', kind: 'trail.found', ...f }, { all: true });
+    const { newCell, notes, ...found } = f;
+    if (newCell) {
+      ctx.hub.sendTo(ctx.runtime, { type: 'event', kind: 'trail.found', ...found }, { all: true });
+    }
+    if (!notes.length) continue;
+    // What a character makes out about a trail is theirs (#197): a journal
+    // line and a toast for their seat, and the same in the DM's feed.
+    const trail = ctx.runtime.findTrail(f.trailId);
+    const ownerSeats = [...ctx.runtime.seats.values()]
+      .filter((s) => s.characterId === f.characterId && s.role !== 'dm')
+      .map((s) => s.id);
+    for (const text of notes) {
+      const data = { trailId: f.trailId, characterId: f.characterId, q: f.q, r: f.r };
+      ctx.runtime.appendLog(
+        'discovery',
+        `${f.characterName} made out about "${trail?.name ?? 'a trail'}" at ${f.q},${f.r}: ${text}`,
+        'dm',
+        data,
+      );
+      for (const seatId of ownerSeats) {
+        ctx.runtime.appendLog('discovery', `${f.characterName} noticed: ${text}`, seatId, data);
+      }
+      ctx.hub.sendTo(
+        ctx.runtime,
+        {
+          type: 'event',
+          kind: 'trail.note',
+          trailId: f.trailId,
+          characterId: f.characterId,
+          characterName: f.characterName,
+          q: f.q,
+          r: f.r,
+          text,
+          route: f.route,
+        },
+        { dm: true, seatIds: ownerSeats },
+      );
+    }
   }
+}
+
+/**
+ * Undo support for trail notes (#197): notes are written onto discovery rows
+ * that may predate the operation, so "delete the new rows" is not enough.
+ * Call before; the returned function puts back every row whose list changed.
+ */
+function snapshotTrailNotes(runtime: CampaignRuntime): (rt: CampaignRuntime) => void {
+  const before = new Map<string, string[]>();
+  for (const d of runtime.trailDiscoveries.values()) before.set(d.id, d.notes ?? []);
+  return (rt) => {
+    for (const d of [...rt.trailDiscoveries.values()]) {
+      const prior = before.get(d.id);
+      if (prior && prior.length !== (d.notes ?? []).length) rt.setTrailDiscoveryNotes(d.id, prior);
+    }
+  };
 }
 
 /** Fog cells changed by an operation, with their prior state for undo. */
@@ -2277,22 +2356,38 @@ export function applySearchRoll(
     if (!token) continue;
     const character = ctx.runtime.characters.get(r.characterId)!;
     for (const trail of rt.trails.values()) {
-      if (trail.gate.kind !== 'skill' || trail.gate.skill !== search.skill) continue;
+      if (isPublicRoad(trail)) continue;
+      // A roll reads a skill gate of its own skill, passive or active alike.
+      const beats = (gate: Gate, distance: number) =>
+        gate.kind === 'skill' &&
+        gate.skill === search.skill &&
+        distance <= gate.maxDistance &&
+        r.total >= gate.dc;
+      const known = new Set<string>();
+      for (const d of ctx.runtime.trailDiscoveries.values()) {
+        if (d.trailId !== trail.id || d.characterId !== r.characterId) continue;
+        for (const id of d.notes ?? []) known.add(id);
+      }
       for (let i = 0; i < trail.cells.length; i++) {
         const cell = trail.cells[i]!;
         if (cell.q !== search.hex.q || cell.r !== search.hex.r) continue;
         const distance = hexDistance({ q: token.q, r: token.r }, cell);
-        if (distance > trail.gate.maxDistance) continue;
-        if (r.total < trail.gate.dc) continue;
-        if (
+        const newCell =
+          beats(trail.gate, distance) &&
           ctx.runtime.addTrailDiscovery({
             id: nanoid(12),
             trailId: trail.id,
             cellIndex: i,
             characterId: r.characterId,
             at: Date.now(),
-          })
-        ) {
+            notes: [],
+          });
+        // Notes (#197): on a stretch the character has found, now or before,
+        // the roll can read what their passive senses could not.
+        const notes = noteTrailCell(ctx.runtime, trail, i, r.characterId, known, (gate) =>
+          beats(gate, distance),
+        );
+        if (newCell || notes.length) {
           trailFinds.push({
             trailId: trail.id,
             characterId: r.characterId,
@@ -2300,6 +2395,9 @@ export function applySearchRoll(
             q: cell.q,
             r: cell.r,
             ...trailBearings(trail, i, map.orientation),
+            route: isSecretRoad(trail),
+            newCell,
+            notes,
           });
         }
       }
@@ -2472,6 +2570,7 @@ function performTravel(
   const discoveriesBefore = new Set(runtime.discoveries.keys());
   const locatesBefore = new Map([...runtime.discoveries.values()].map((d) => [d.id, d.locates]));
   const trailFindsBefore = new Set(runtime.trailDiscoveries.keys());
+  const restoreTrailNotes = snapshotTrailNotes(runtime);
   const logBefore = new Set(runtime.log.map((e) => e.id));
   const parked = timeBefore.partyHex;
   const parkedVisit = parked
@@ -2527,16 +2626,18 @@ function performTravel(
   for (const member of partyMembers(ctx, token)) {
     const dest = { q: member.q + dq, r: member.r + dr };
     const moved = runtime.updateToken(member.mapId, member.id, dest);
+    let own: HexCoord[] = [];
     if (member.kind === 'pc') {
       // Every walked hex — the path AND the hex they end on — joins the
       // explored trail, shifted to where this member actually walked.
-      const own = walked.map((h) => ({
+      own = walked.map((h) => ({
         q: h.q + (member.q - token.q),
         r: h.r + (member.r - token.r),
       }));
       fogDelta.push(...runtime.setFog(member.mapId, own, 'explored'));
     }
-    fogDelta.push(...afterPartyMoved(ctx, member.mapId, moved));
+    // A teleport passes over the ground between: only the arrival counts.
+    fogDelta.push(...afterPartyMoved(ctx, member.mapId, moved, opts.teleport ? [] : own));
   }
 
   // -- 3. the clock ----------------------------------------------------------
@@ -2652,6 +2753,7 @@ function performTravel(
       for (const id of newDiscoveries) rt.revokeDiscovery(id);
       for (const id of upgraded) rt.setDiscoveryLocates(id, false);
       for (const id of newTrailFinds) rt.deleteTrailDiscovery(id);
+      restoreTrailNotes(rt);
       rt.deleteLogEntries(newLog);
     },
   });

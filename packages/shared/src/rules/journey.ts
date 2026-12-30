@@ -35,11 +35,16 @@ export interface JourneyWorld {
   edges: EdgeIndex;
 }
 
-/** Hexes a `road` trail covers, keyed for `roadAt`. */
-export function roadIndex(trails: Iterable<Trail>): Set<string> {
+/**
+ * Hexes a `road` trail covers, keyed for `roadAt`. Secret roads (#197) count
+ * only when asked for: the party never routes on one, and a mover does only
+ * when its group knows them.
+ */
+export function roadIndex(trails: Iterable<Trail>, opts: { secret?: boolean } = {}): Set<string> {
   const set = new Set<string>();
   for (const t of trails) {
     if (t.kind !== 'road') continue;
+    if (t.secret && !opts.secret) continue;
     for (const c of t.cells) set.add(hexKey(c.q, c.r));
   }
   return set;

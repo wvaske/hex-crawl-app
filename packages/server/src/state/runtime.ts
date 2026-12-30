@@ -39,6 +39,7 @@ import {
   CharacterExtraSchema,
   EncounterCheckConfigSchema,
   GateSchema,
+  TrailNoteSchema,
   GridStyleSchema,
   INHERITABLE_MAP_FIELDS,
   SkillsSchema,
@@ -181,7 +182,8 @@ export class CampaignRuntime {
   discoveries = new Map<string, Discovery>();
   discoveredByClueChar = new Set<string>();
   trailDiscoveries = new Map<string, TrailDiscovery>();
-  private trailDiscoveryKeys = new Set<string>();
+  /** `trailId|cellIndex|characterId` → discovery id. */
+  private trailDiscoveryKeys = new Map<string, string>();
   /** Search results awaiting the DM's share/withhold call (issue #107). */
   pendingReveals = new Map<string, PendingReveal>();
   encounterTables = new Map<string, EncounterTable>();
@@ -351,9 +353,10 @@ export class CampaignRuntime {
         cellIndex: td.cell_index as number,
         characterId: td.character_id as string,
         at: td.at as number,
+        notes: safeJson(td.notes as string | null, []) as string[],
       };
       this.trailDiscoveries.set(disc.id, disc);
-      this.trailDiscoveryKeys.add(`${disc.trailId}|${disc.cellIndex}|${disc.characterId}`);
+      this.trailDiscoveryKeys.set(`${disc.trailId}|${disc.cellIndex}|${disc.characterId}`, disc.id);
     }
     for (const pr of d
       .prepare('SELECT * FROM pending_reveal WHERE campaign_id = ?')
@@ -455,6 +458,8 @@ export class CampaignRuntime {
         kind: t.kind === 'road' ? 'road' : 'tracks',
         fade: (safeJson(t.fade as string | null, null) as Trail['fade']) ?? null,
         moverId: (t.mover_id as string | null) ?? null,
+        secret: Boolean(t.secret),
+        notes: z.array(TrailNoteSchema).catch([]).parse(safeJson(t.notes as string | null, [])),
       });
     }
     for (const h of d.prepare('SELECT * FROM hex WHERE map_id = ?').all(mapId) as Array<
@@ -2083,8 +2088,8 @@ export class CampaignRuntime {
     rt.trails.set(trail.id, trail);
     this.db
       .prepare(
-        `INSERT INTO trail (id, map_id, name, glyph, dm_notes, gate, cells, kind, fade, mover_id) VALUES (?,?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, glyph=excluded.glyph, dm_notes=excluded.dm_notes, gate=excluded.gate, cells=excluded.cells, kind=excluded.kind, fade=excluded.fade, mover_id=excluded.mover_id`,
+        `INSERT INTO trail (id, map_id, name, glyph, dm_notes, gate, cells, kind, fade, mover_id, secret, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, glyph=excluded.glyph, dm_notes=excluded.dm_notes, gate=excluded.gate, cells=excluded.cells, kind=excluded.kind, fade=excluded.fade, mover_id=excluded.mover_id, secret=excluded.secret, notes=excluded.notes`,
       )
       .run(
         trail.id,
@@ -2097,6 +2102,8 @@ export class CampaignRuntime {
         trail.kind,
         trail.fade ? JSON.stringify(trail.fade) : null,
         trail.moverId,
+        trail.secret ? 1 : 0,
+        JSON.stringify(trail.notes ?? []),
       );
   }
 
@@ -2127,13 +2134,35 @@ export class CampaignRuntime {
     const key = `${disc.trailId}|${disc.cellIndex}|${disc.characterId}`;
     if (this.trailDiscoveryKeys.has(key)) return false;
     this.trailDiscoveries.set(disc.id, disc);
-    this.trailDiscoveryKeys.add(key);
+    this.trailDiscoveryKeys.set(key, disc.id);
     this.db
       .prepare(
-        'INSERT INTO trail_discovery (id, campaign_id, trail_id, cell_index, character_id, at) VALUES (?,?,?,?,?,?)',
+        'INSERT INTO trail_discovery (id, campaign_id, trail_id, cell_index, character_id, at, notes) VALUES (?,?,?,?,?,?,?)',
       )
-      .run(disc.id, this.id, disc.trailId, disc.cellIndex, disc.characterId, disc.at);
+      .run(
+        disc.id,
+        this.id,
+        disc.trailId,
+        disc.cellIndex,
+        disc.characterId,
+        disc.at,
+        JSON.stringify(disc.notes ?? []),
+      );
     return true;
+  }
+
+  /** The discovery of one trail cell by one character, if they have found it. */
+  trailDiscoveryAt(trailId: string, cellIndex: number, characterId: string): TrailDiscovery | null {
+    const id = this.trailDiscoveryKeys.get(`${trailId}|${cellIndex}|${characterId}`);
+    return id ? (this.trailDiscoveries.get(id) ?? null) : null;
+  }
+
+  /** Replace the notes a character made out at a found cell (#197; undo restores the old list). */
+  setTrailDiscoveryNotes(id: string, notes: string[]): void {
+    const td = this.trailDiscoveries.get(id);
+    if (!td) return;
+    this.trailDiscoveries.set(id, { ...td, notes });
+    this.db.prepare('UPDATE trail_discovery SET notes = ? WHERE id = ?').run(JSON.stringify(notes), id);
   }
 
   /** Forget one trail cell for one character (undo of the move that found it). */

@@ -344,6 +344,9 @@ export function advanceTravellers(
           kind: 'tracks',
           fade: { dcPerDay: token.tracksDcPerDay, expireDays: token.tracksExpireDays },
           moverId: token.id,
+          secret: false,
+          // Notes the DM wrote on these tracks stay as the trail grows (#197).
+          notes: existingTrail?.notes ?? [],
         });
       }
       // Presence: the attached content (and its footprint) rides along.
@@ -514,7 +517,8 @@ export function planRoute(
 ): HexCoord[] {
   const rt = runtime.mapStates.get(map.id);
   if (!rt) return [];
-  const roads = roadIndex(rt.trails.values());
+  // Secret roads (#197) are roads only to a group that knows them.
+  const roads = roadIndex(rt.trails.values(), { secret: Boolean(retinueOf(runtime, token)?.secretRoads) });
   const { mode } = travellerMode(runtime, token);
   return planJourney(
     {

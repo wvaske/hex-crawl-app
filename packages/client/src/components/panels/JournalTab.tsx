@@ -33,11 +33,15 @@ export function JournalTab() {
     cells: { q: number; r: number }[];
     /** Freshest sign's clock time (tracks laid by a mover); null for hand-drawn trails. */
     newest: number | null;
+    /** A hidden way rather than tracks (#197). */
+    route: boolean;
+    /** What this character has made out about it. */
+    notes: string[];
   }[] = [];
   for (const s of trailSigns) {
     let entry = trails.find((t) => t.trailId === s.trailId);
     if (!entry) {
-      entry = { trailId: s.trailId, glyph: s.glyph, cells: [], newest: null };
+      entry = { trailId: s.trailId, glyph: s.glyph, cells: [], newest: null, route: s.route, notes: s.notes };
       trails.push(entry);
     }
     entry.cells.push({ q: s.q, r: s.r });
@@ -217,7 +221,14 @@ function TrackRow({
   trail,
   clock,
 }: {
-  trail: { trailId: string; glyph: string; cells: { q: number; r: number }[]; newest: number | null };
+  trail: {
+    trailId: string;
+    glyph: string;
+    cells: { q: number; r: number }[];
+    newest: number | null;
+    route: boolean;
+    notes: string[];
+  };
   clock: number;
 }) {
   const highlighted = useUi((u) => u.trailHighlight?.trailId === trail.trailId);
@@ -243,12 +254,16 @@ function TrackRow({
       <div className="flex items-center gap-2">
         <span>{trail.glyph}</span>
         <span className="text-sm font-medium text-ink-100 flex-1">
+          {trail.route ? 'Unmarked route · ' : ''}
           {trail.cells.length} place{trail.cells.length === 1 ? '' : 's'} spotted
           {trail.newest !== null && (
             <span className="text-ink-400 font-normal"> · freshest {formatRelativeGameTime(trail.newest, clock)}</span>
           )}
         </span>
       </div>
+      {trail.notes.map((note, k) => (
+        <span key={k} className="block text-xs text-ink-300 mt-0.5">· {note}</span>
+      ))}
       {highlighted && (
         <span className="block text-[0.6875rem] text-brass-300 mt-0.5">highlighted on map</span>
       )}

@@ -647,20 +647,21 @@ describe('trails', () => {
     } as never);
     expect(runtime.trailDiscoveries.size).toBe(0);
 
-    // Step onto the second cell.
+    // Walk to the second cell. The way there passes over the first, and a
+    // trail walked across is found where it was crossed (#197), not only
+    // where the party stops.
     asSeat(playerSeat, { kind: 'token.move', tokenId, q: 3, r: 0 } as never);
-    expect(runtime.trailDiscoveries.size).toBe(1);
-    const td = [...runtime.trailDiscoveries.values()][0]!;
+    expect(runtime.trailDiscoveries.size).toBe(2);
+    const td = [...runtime.trailDiscoveries.values()].find((d) => d.cellIndex === 1)!;
     expect(td.characterId).toBe(charId);
-    expect(td.cellIndex).toBe(1);
 
     const view = filterStateForViewer(runtime.buildFullState(), {
       seatId: playerSeat.id, role: 'player', characterId: charId,
     });
     // Trail definitions never reach players.
     expect(view.mapState!.trails).toEqual([]);
-    expect(view.mapState!.trailSigns).toHaveLength(1);
-    const sign = view.mapState!.trailSigns[0]!;
+    expect(view.mapState!.trailSigns).toHaveLength(2);
+    const sign = view.mapState!.trailSigns.find((s) => s.q === 3)!;
     expect([sign.q, sign.r]).toEqual([3, 0]);
     expect(sign.forward).toBeTruthy();  // toward (4,-1)
     expect(sign.backward).toBeTruthy(); // toward (2,0)
@@ -669,7 +670,7 @@ describe('trails', () => {
     // Re-entering doesn't duplicate; walking the next cell adds one sign.
     asSeat(playerSeat, { kind: 'token.move', tokenId, q: 4, r: -1 } as never);
     asSeat(playerSeat, { kind: 'token.move', tokenId, q: 3, r: 0 } as never);
-    expect(runtime.trailDiscoveries.size).toBe(2);
+    expect(runtime.trailDiscoveries.size).toBe(3);
 
     // DM keeps full trails and no signs (engine derives its own).
     const dmView = filterStateForViewer(runtime.buildFullState(), {

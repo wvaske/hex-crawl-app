@@ -387,12 +387,29 @@ function TrailInfo({ hex, isDm }: { hex: { q: number; r: number }; isDm: boolean
                   title={active ? 'Hide this trail on the map' : 'Show every cell you’ve found of this trail'}
                 >
                   {s.glyph}{' '}
-                  {s.forward
-                    ? <>The trail continues <span className="text-brass-300">to the {s.forward}</span></>
-                    : 'The trail ends here'}
-                  {s.backward && (
-                    <span className="text-ink-400"> · back-trail {s.backward}</span>
+                  {s.route ? (
+                    <>
+                      An unmarked route{' '}
+                      {s.forward && s.backward ? (
+                        <>runs <span className="text-brass-300">{s.forward}</span> and{' '}
+                          <span className="text-brass-300">{s.backward}</span></>
+                      ) : (
+                        <>ends here, leading <span className="text-brass-300">{s.forward ?? s.backward}</span></>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {s.forward
+                        ? <>The trail continues <span className="text-brass-300">to the {s.forward}</span></>
+                        : 'The trail ends here'}
+                      {s.backward && (
+                        <span className="text-ink-400"> · back-trail {s.backward}</span>
+                      )}
+                    </>
                   )}
+                  {s.notes.map((note, k) => (
+                    <span key={k} className="block text-xs text-ink-300 mt-0.5">· {note}</span>
+                  ))}
                   {active && <span className="block text-[0.6875rem] text-brass-300 mt-0.5">highlighted on map</span>}
                 </button>
               </li>
@@ -439,9 +456,12 @@ function TrailInfo({ hex, isDm }: { hex: { q: number; r: number }; isDm: boolean
                   {next && ` · onward ${compassDirection(hex, next, map.orientation)}`}
                   {prev && ` · back ${compassDirection(hex, prev, map.orientation)}`}
                   {' · '}
-                  {trail.gate.kind === 'skill'
-                    ? `${trail.gate.skill} DC ${trail.gate.dc}`
-                    : 'obvious'}
+                  {trail.kind === 'road' && !trail.secret
+                    ? 'road'
+                    : `${trail.secret ? 'secret road · ' : ''}${
+                        trail.gate.kind === 'skill' ? `${trail.gate.skill} DC ${trail.gate.dc}` : 'obvious'
+                      }`}
+                  {trail.notes.length > 0 && ` · ${trail.notes.length} note${trail.notes.length === 1 ? '' : 's'}`}
                 </span>
                 {active && <span className="block text-[0.6875rem] text-brass-300 mt-0.5">highlighted on map</span>}
               </button>

@@ -357,6 +357,10 @@ export function migrate(d: DB): void {
   ensureColumn(d, 'token', 'journal', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(d, 'trail', 'fade', 'TEXT');
   ensureColumn(d, 'trail', 'mover_id', 'TEXT');
+  // Secret roads and trail notes (#197).
+  ensureColumn(d, 'trail', 'secret', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(d, 'trail', 'notes', "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(d, 'trail_discovery', 'notes', "TEXT NOT NULL DEFAULT '[]'");
   ensureColumn(d, 'token', 'visible_through_fog', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(d, 'token', 'note', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(d, 'token', 'route', "TEXT NOT NULL DEFAULT '[]'");

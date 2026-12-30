@@ -135,16 +135,41 @@ function handleMessage(msg: ServerMessage): void {
         });
       } else if (msg.kind === 'trail.found') {
         const mine = msg.characterId === currentCharacterId();
-        const dirs = [
-          msg.forward ? `tracks lead ${msg.forward}` : null,
-          msg.backward ? `back-trail ${msg.backward}` : null,
-        ]
-          .filter(Boolean)
-          .join(', ');
+        if (msg.route) {
+          // A secret road (#197): not footprints, a way that runs both ways.
+          const ways = [msg.forward, msg.backward].filter(Boolean);
+          session.pushToast({
+            kind: 'discovery',
+            title: mine ? 'An unmarked route…' : `${msg.characterName} comes upon a route`,
+            text:
+              ways.length === 2
+                ? `An unmarked travel route crosses here, running ${ways[0]} and ${ways[1]}.`
+                : ways.length === 1
+                  ? `An unmarked travel route ends here, leading ${ways[0]}.`
+                  : 'An unmarked travel route crosses here.',
+          });
+        } else {
+          const dirs = [
+            msg.forward ? `tracks lead ${msg.forward}` : null,
+            msg.backward ? `back-trail ${msg.backward}` : null,
+          ]
+            .filter(Boolean)
+            .join(', ');
+          session.pushToast({
+            kind: 'discovery',
+            title: mine ? 'You pick up a trail…' : `${msg.characterName} picks up a trail`,
+            text: dirs ? `Signs of passage — ${dirs}.` : 'Signs of passage here.',
+          });
+        }
+      } else if (msg.kind === 'trail.note') {
+        // Only this character's seat and the DM are sent these (#197).
+        const mine = msg.characterId === currentCharacterId();
         session.pushToast({
           kind: 'discovery',
-          title: mine ? 'You pick up a trail…' : `${msg.characterName} picks up a trail`,
-          text: dirs ? `Signs of passage — ${dirs}.` : 'Signs of passage here.',
+          title: mine
+            ? msg.route ? 'You read the route…' : 'You read the trail…'
+            : `${msg.characterName} reads the ${msg.route ? 'route' : 'trail'}`,
+          text: msg.text,
         });
       } else if (msg.kind === 'search.pending') {
         // DM-only (the server targets it): results are waiting on a ruling.

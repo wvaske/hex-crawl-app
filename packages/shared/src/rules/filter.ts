@@ -21,6 +21,8 @@ import {
   isFullContent,
   nearestContentCell,
   tokenPlayerView,
+  isPublicRoad,
+  isSecretRoad,
 } from '../domain.js';
 import { hexKey, hexNeighbor } from '../hex/coords.js';
 import { bearingAngle, compassDirection, withDirection, withDistance } from '../hex/direction.js';
@@ -114,8 +116,9 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
           pendingMoves: mapState.pendingMoves,
           // Track definitions never reach players (only discovered signs do),
           // but a road is terrain: players get the stretch on hexes they know.
+          // A secret road (#197) is not terrain to them: it arrives as signs.
           trails: mapState.trails
-            .filter((t) => t.kind === 'road')
+            .filter(isPublicRoad)
             .map((t) => ({ ...t, dmNotes: '', cells: t.cells.filter((c) => fogAt(c.q, c.r) !== 'hidden') }))
             .filter((t) => t.cells.length > 0),
           trailSigns: computeTrailSigns(full, viewer.characterId),
@@ -144,7 +147,10 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
       ...full.campaign,
       settings: {
         ...full.campaign.settings,
-        retinues: [...groups.values()].filter((g) => knownGroups.has(g.id)),
+        // That a group knows the secret roads is itself a secret (#197).
+        retinues: [...groups.values()]
+          .filter((g) => knownGroups.has(g.id))
+          .map((g) => ({ ...g, secretRoads: false })),
         plugins: Object.fromEntries(
           Object.entries(full.campaign.settings.plugins ?? {}).map(([id, p]) => [
             id,
@@ -219,7 +225,16 @@ function computeTrailSigns(full: CampaignState, characterId: string | null): Tra
     full.maps.find((m) => m.id === full.campaign.activeMapId)?.orientation ?? 'flat';
   const mine = full.trailDiscoveries.filter((d) => d.characterId === characterId);
   if (mine.length === 0) return [];
-  const trails = new Map(mapState.trails.filter((t) => t.kind !== 'road').map((t) => [t.id, t]));
+  const trails = new Map(mapState.trails.filter((t) => !isPublicRoad(t)).map((t) => [t.id, t]));
+  // Notes are known per trail, not per cell: what a character made out at
+  // one stretch they know of the whole of it.
+  const known = new Map<string, Set<string>>();
+  for (const d of mine) {
+    if (!d.notes?.length) continue;
+    const set = known.get(d.trailId) ?? new Set<string>();
+    for (const id of d.notes) set.add(id);
+    known.set(d.trailId, set);
+  }
 
   const signs: TrailSign[] = [];
   const seen = new Set<string>();
@@ -243,6 +258,8 @@ function computeTrailSigns(full: CampaignState, characterId: string | null): Tra
       forwardAngle: next ? bearingAngle(cell, next, orientation) : null,
       backwardAngle: prev ? bearingAngle(cell, prev, orientation) : null,
       at: cell.at ?? null,
+      route: isSecretRoad(trail),
+      notes: trail.notes.filter((n) => known.get(trail.id)?.has(n.id)).map((n) => n.text),
     });
   }
   return signs;
