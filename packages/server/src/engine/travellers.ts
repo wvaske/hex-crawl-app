@@ -562,11 +562,11 @@ export function groupJourneyFor(
   const ahead = atStart ? all : remainingWaypoints(token, all);
   // A patrol keeps the whole circuit as its waypoints (the loop re-plans
   // through them); a one-way member keeps only what is still ahead.
-  return {
-    route: planRoute(runtime, map, token, ahead),
-    waypoints: journey.loop ? all : ahead,
-    loop: journey.loop,
-  };
+  let route = planRoute(runtime, map, token, ahead);
+  // A patrol standing on its last waypoint has nothing ahead of it, and a
+  // mover with an empty route is never looked at again: start the next lap.
+  if (journey.loop && route.length === 0) route = planRoute(runtime, map, token, all);
+  return { route, waypoints: journey.loop ? all : ahead, loop: journey.loop };
 }
 
 /** Put a token on its group's standing journey. False when there is none to follow. */

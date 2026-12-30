@@ -7,6 +7,10 @@ import { CampaignRuntime, type SeatRecord } from './state/runtime.js';
 import { Hub } from './ws/hub.js';
 import { createApp } from './http/app.js';
 import { dispatchCommand } from './ws/handlers.js';
+import { exportCampaign, importCampaign } from './http/portability.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 /**
  * A group's standing journey (#198): the route its members run. A new member
@@ -108,6 +112,17 @@ describe('a new member and the group journey', () => {
     expect(t.route[0]).not.toEqual({ q: 4, r: 1 });
   });
 
+  it('a patrol placed on its last waypoint starts the next lap instead of standing', () => {
+    dm({ kind: 'group.update', groupId: 'caravans', group: { journey: { ...JOURNEY, loop: true } } } as never);
+    const t = create(8, 4, 'Patrol', { journey: true });
+    expect(t.loop).toBe(true);
+    expect(t.route.length).toBeGreaterThan(0);
+    expect(t.route.at(-1)).toEqual({ q: 8, r: 4 });
+    dm({ kind: 'time.advance', minutes: 120 } as never);
+    const now = runtime.findToken(t.id)!;
+    expect([now.q, now.r]).not.toEqual([8, 4]);
+  });
+
   it('walks the journey as the clock runs', () => {
     const t = create(0, 0, 'Caravan 1', { journey: true });
     const hexes = t.route.length;
@@ -145,6 +160,23 @@ describe('changing the journey', () => {
     const g = view.campaign.settings.retinues.find((x) => x.id === 'caravans');
     expect(g).toBeDefined();
     expect(g!.journey).toBeNull();
+  });
+});
+
+describe('export and import', () => {
+  it('the journey follows its map to the new id', () => {
+    const uploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hexcrawl-journey-'));
+    try {
+      const archive = exportCampaign(store.db, runtime.id, uploadsDir)!;
+      const imported = importCampaign(store.db, archive, { uploadsDir });
+      const restored = new Store(store.db).getCampaign(imported.campaignId)!;
+      const journey = restored.campaign.settings.retinues[0]!.journey!;
+      expect(journey.mapId).not.toBe(mapId);
+      expect(restored.maps.has(journey.mapId)).toBe(true);
+      expect(journey.waypoints).toEqual(WAYPOINTS);
+    } finally {
+      fs.rmSync(uploadsDir, { recursive: true, force: true });
+    }
   });
 });
 
