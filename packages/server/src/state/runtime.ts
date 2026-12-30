@@ -40,6 +40,7 @@ import {
   EncounterCheckConfigSchema,
   GateSchema,
   TrailNoteSchema,
+  CargoSchema,
   GridStyleSchema,
   INHERITABLE_MAP_FIELDS,
   SkillsSchema,
@@ -515,6 +516,7 @@ export class CampaignRuntime {
         observe: Boolean(t.observe),
         observation: (t.observation as number | null) ?? 10,
         journal: parseJournal(t.journal),
+        cargo: CargoSchema.nullable().catch(null).parse(safeJson(t.cargo as string | null, null)),
       });
     }
     for (const m of d.prepare('SELECT * FROM marker WHERE map_id = ?').all(mapId) as Array<
@@ -755,6 +757,7 @@ export class CampaignRuntime {
           journalClues: t.journal.filter((j) => j.kind === 'clue').length,
           withParty: [...rt.tokens.values()].some((p) => p.kind === 'pc' && p.q === t.q && p.r === t.r),
           fogVisible: rt.fog.get(hexKey(t.q, t.r)) === 'visible',
+          cargo: t.cargo,
         });
       }
     }
@@ -1600,7 +1603,7 @@ export class CampaignRuntime {
     rt.tokens.set(token.id, token);
     this.db
       .prepare(
-        'INSERT INTO token (id, map_id, q, r, kind, character_id, label, color, glyph, player_visible, party_id, retinue_id, icon, travel_mode, pace, visible_through_fog, note, route, travel_credit, waypoints, loop, encounter_every_miles, encounter_miles, lay_tracks, tracks_gate, tracks_dc_per_day, tracks_expire_days, content_id, observe, observation, journal) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO token (id, map_id, q, r, kind, character_id, label, color, glyph, player_visible, party_id, retinue_id, icon, travel_mode, pace, visible_through_fog, note, route, travel_credit, waypoints, loop, encounter_every_miles, encounter_miles, lay_tracks, tracks_gate, tracks_dc_per_day, tracks_expire_days, content_id, observe, observation, journal, cargo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       )
       .run(
         token.id,
@@ -1634,6 +1637,7 @@ export class CampaignRuntime {
         token.observe ? 1 : 0,
         token.observation,
         JSON.stringify(token.journal),
+        token.cargo ? JSON.stringify(token.cargo) : null,
       );
   }
 
@@ -1645,7 +1649,7 @@ export class CampaignRuntime {
     rt.tokens.set(tokenId, updated);
     this.db
       .prepare(
-        'UPDATE token SET q=?, r=?, character_id=?, label=?, color=?, glyph=?, player_visible=?, party_id=?, retinue_id=?, icon=?, travel_mode=?, pace=?, visible_through_fog=?, note=?, route=?, travel_credit=?, waypoints=?, loop=?, encounter_every_miles=?, encounter_miles=?, lay_tracks=?, tracks_gate=?, tracks_dc_per_day=?, tracks_expire_days=?, content_id=?, observe=?, observation=?, journal=? WHERE id=?',
+        'UPDATE token SET q=?, r=?, character_id=?, label=?, color=?, glyph=?, player_visible=?, party_id=?, retinue_id=?, icon=?, travel_mode=?, pace=?, visible_through_fog=?, note=?, route=?, travel_credit=?, waypoints=?, loop=?, encounter_every_miles=?, encounter_miles=?, lay_tracks=?, tracks_gate=?, tracks_dc_per_day=?, tracks_expire_days=?, content_id=?, observe=?, observation=?, journal=?, cargo=? WHERE id=?',
       )
       .run(
         updated.q,
@@ -1676,6 +1680,7 @@ export class CampaignRuntime {
         updated.observe ? 1 : 0,
         updated.observation,
         JSON.stringify(updated.journal),
+        updated.cargo ? JSON.stringify(updated.cargo) : null,
         tokenId,
       );
     return updated;

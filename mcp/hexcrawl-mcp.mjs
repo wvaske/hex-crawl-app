@@ -317,8 +317,8 @@ const TOOLS = [
     name: 'list_groups',
     description:
       'List the token groups in the campaign (retinues, armies, bands, caravans): id, name, kind, ' +
-      'travel mode and pace, and the standing journey (map, start hex, waypoints) that new ' +
-      'members inherit. Use a group id as retinueId in upsert_token.',
+      'travel mode and pace, the standing journey (map, start hex, waypoints) that new ' +
+      'members inherit, the arrival rule and the tally of cargo delivered and lost. Use a group id as retinueId in upsert_token.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -367,7 +367,14 @@ const TOOLS = [
         pace: { type: 'string', enum: ['fast', 'normal', 'careful'] },
         playerVisible: { type: 'boolean', description: 'false hides it from players entirely' },
         visibleThroughFog: { type: 'boolean' },
-        note: { type: 'string', description: 'DM-only orders or cargo note. NEVER sent to players.' },
+        note: { type: 'string', description: 'DM-only orders. NEVER sent to players.' },
+        cargo: {
+          type: 'object',
+          description:
+            'What it carries: a label and a plain numeric value. Added to its group\'s tally when ' +
+            'it delivers (group set to deliver on arrival) or is intercepted. DM only.',
+          properties: { label: { type: 'string' }, value: { type: 'number' } },
+        },
         loop: { type: 'boolean', description: 'Patrol: repeat the route' },
         layTracks: { type: 'boolean', description: 'Leave fading tracks players can find' },
         observe: { type: 'boolean' },

@@ -22,6 +22,7 @@ import {
   nearestContentCell,
   tokenPlayerView,
   isPublicRoad,
+  EMPTY_TALLY,
   isSecretRoad,
 } from '../domain.js';
 import { hexKey, hexNeighbor } from '../hex/coords.js';
@@ -155,10 +156,11 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
       settings: {
         ...full.campaign.settings,
         // That a group knows the secret roads is itself a secret (#197), and
-        // its standing journey (#198) is the DM's plan, not the players'.
+        // its standing journey (#198), arrival rule and tally (#200) are the
+        // DM's plan and books, not the players'.
         retinues: [...groups.values()]
           .filter((g) => knownGroups.has(g.id))
-          .map((g) => ({ ...g, secretRoads: false, journey: null })),
+          .map((g) => ({ ...g, secretRoads: false, journey: null, onArrival: 'stay' as const, tally: EMPTY_TALLY })),
         plugins: Object.fromEntries(
           Object.entries(full.campaign.settings.plugins ?? {}).map(([id, p]) => [
             id,
@@ -341,6 +343,7 @@ export function moverPlayerView(m: MoverSummary, orders: boolean): MoverSummary 
     journalHexes: 0,
     journalClues: 0,
     fogVisible: false,
+    cargo: null,
   };
 }
 

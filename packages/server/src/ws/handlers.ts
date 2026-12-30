@@ -70,6 +70,9 @@ import {
   advanceTravellers,
   planRoute,
   followGroupJourney,
+  creditTally,
+  removeMover,
+  restoreMover,
   pruneTracks,
   restoreTravellers,
   retinueOf,
@@ -446,6 +449,7 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       observe: false,
       observation: 10,
       journal: [],
+      cargo: cmd.cargo ?? null,
     };
     // A retinue member wears its cell's colours unless told otherwise.
     const retinue = retinueOf(ctx.runtime, token);
@@ -564,6 +568,44 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
           const now = runtime.findToken(id);
           if (now) runtime.updateToken(now.mapId, id, prev);
         }
+      },
+    });
+  }) as Handler,
+
+  /**
+   * A mover was intercepted (#200): it leaves the map and its cargo is added
+   * to its group's `lost` count. One undo entry puts all of it back.
+   */
+  'token.intercept': ((cmd: Extract<ClientCommand, { kind: 'token.intercept' }>, ctx: Ctx) => {
+    requireDm(ctx);
+    const token = ctx.runtime.findToken(cmd.tokenId);
+    if (!token) throw new Error('Token not found');
+    if (token.kind !== 'npc') throw new Error('Only an NPC can be intercepted');
+    const group = retinueOf(ctx.runtime, token);
+    const label = token.label || 'A mover';
+    const where = hexLocationLabel(ctx.runtime, token);
+    const tally = group ? creditTally(ctx.runtime, group.id, 'lost', token.cargo) : null;
+    const removed = removeMover(ctx.runtime, token);
+    const entry = ctx.runtime.appendLog(
+      'note',
+      `${label} is intercepted at ${where}, carrying ${describeCargo(token.cargo)}.` +
+        (group && tally
+          ? ` ${group.name} tally: ${formatAmount(tally.lost)} lost in ${tally.lostCount}, ${formatAmount(tally.delivered)} delivered in ${tally.deliveredCount}`
+          : ''),
+      'dm',
+      { tokenId: token.id, mapId: token.mapId, q: token.q, r: token.r, intercepted: true, groupId: group?.id ?? null, cargo: token.cargo, tally },
+    );
+    notifyLog(ctx, entry);
+    const groupId = group?.id ?? null;
+    ctx.runtime.pushUndo({
+      at: Date.now(),
+      kind: 'token.intercept',
+      mapId: token.mapId,
+      description: `put ${label} back on the map`,
+      run: (rt) => {
+        restoreMover(rt, removed);
+        if (groupId) creditTally(rt, groupId, 'lost', removed.token.cargo, -1);
+        rt.deleteLogEntries([entry.id]);
       },
     });
   }) as Handler,
@@ -2047,6 +2089,32 @@ function runTravellers(ctx: Ctx, beforeMinutes: number, afterMinutes: number): T
       notifyLog(ctx, e);
     }
     const where = hexLocationLabel(ctx.runtime, { mapId: m.mapId, q: m.to.q, r: m.to.r });
+    if (m.delivered) {
+      // Delivered (#200): the arrival line says what came in and where the
+      // group's count now stands.
+      const d = m.delivered;
+      const entry = ctx.runtime.appendLog(
+        'travel',
+        `${m.label} arrives at ${where} and delivers ${describeCargo(d.cargo)}. ` +
+          `${d.groupName} tally: ${formatAmount(d.tally.delivered)} delivered in ${d.tally.deliveredCount}` +
+          (d.tally.lostCount ? `, ${formatAmount(d.tally.lost)} lost in ${d.tally.lostCount}` : ''),
+        'dm',
+        {
+          tokenId: m.tokenId,
+          mapId: m.mapId,
+          from: m.from,
+          to: m.to,
+          arrived: true,
+          traveller: true,
+          delivered: true,
+          groupId: d.groupId,
+          cargo: d.cargo,
+          tally: d.tally,
+        },
+      );
+      notifyLog(ctx, entry);
+      continue;
+    }
     const text = m.crossed
       ? `${m.label} crosses onto the ${ctx.runtime.maps.get(m.crossed.mapId)?.name ?? 'next'} map`
       : m.looped
@@ -2073,6 +2141,17 @@ function runTravellers(ctx: Ctx, beforeMinutes: number, afterMinutes: number): T
     deliverTrailFinds(ctx, evaluateTrails(ctx.runtime, mapId));
   }
   return { moves, prunes };
+}
+
+/** "silver bars (500)" / "nothing of note" for delivery and interception lines. */
+function describeCargo(cargo: { label: string; value: number } | null): string {
+  if (!cargo || (!cargo.label && !cargo.value)) return 'nothing of note';
+  if (!cargo.label) return `cargo worth ${formatAmount(cargo.value)}`;
+  return cargo.value ? `${cargo.label} (${formatAmount(cargo.value)})` : cargo.label;
+}
+
+function formatAmount(n: number): string {
+  return Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
 /** "scouted 12 hexes, noticed 3 things" for report log lines. */

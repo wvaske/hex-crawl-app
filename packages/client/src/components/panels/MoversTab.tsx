@@ -97,6 +97,17 @@ function DmMoversTab() {
               </button>
             </p>
           )}
+          {group && (group.onArrival === 'deliver' || group.tally.deliveredCount > 0 || group.tally.lostCount > 0) && (
+            <p
+              className="text-[0.6875rem] text-ink-300 mb-1.5"
+              title="The group's tally (DM only). Correct it in the token manager."
+            >
+              📦 Tally: {group.tally.delivered.toLocaleString()} delivered in {group.tally.deliveredCount}
+              {' · '}
+              {group.tally.lost.toLocaleString()} lost in {group.tally.lostCount}
+              {group.onArrival === 'deliver' && ' · delivers on arrival'}
+            </p>
+          )}
           {group && (
             <p className="text-[0.6875rem] text-ink-500 mb-1.5" title="Set on the group in the token manager">
               Players see: {GROUP_VISIBILITY_LABEL[groupPlayerVisibility(group)].toLowerCase()}
@@ -205,6 +216,12 @@ function MoverRow({
         {m.layTracks && <span>👣 leaves tracks</span>}
         {m.withParty && <span className="text-brass-300" title="Shares a hex with a party member">with the party</span>}
         {m.presence && <span title="Presence content travelling with it">👁 {m.presence}</span>}
+        {m.cargo && (m.cargo.label || m.cargo.value > 0) && (
+          <span title="Cargo (DM only)">
+            📦 {m.cargo.label || 'cargo'}
+            {m.cargo.value > 0 && ` (${m.cargo.value.toLocaleString()})`}
+          </span>
+        )}
       </div>
       <div className="mt-0.5 pl-7 flex flex-wrap items-center gap-x-1 gap-y-0.5">
         {!drafting && (
@@ -247,6 +264,16 @@ function MoverRow({
           onClick={() => send({ kind: 'token.update', tokenId: m.tokenId, patch: { playerVisible: !m.playerVisible } })}
         >
           {m.playerVisible ? '👁️' : '🚫'}<Lbl>{m.playerVisible ? 'Shown' : 'Hidden'}</Lbl>
+        </button>
+        <button
+          className="px-2 py-1 mr-1.5 rounded text-sm cursor-pointer text-ink-400 hover:text-ember-500"
+          title={`Intercepted: take ${m.label || 'it'} off the map and count its cargo as lost on its group's tally. Undoable.`}
+          onClick={() => {
+            if (!confirm(`Intercept ${m.label || 'this mover'}? It leaves the map and its cargo counts as lost.`)) return;
+            send({ kind: 'token.intercept', tokenId: m.tokenId });
+          }}
+        >
+          ⚔️<Lbl>Intercepted</Lbl>
         </button>
       </div>
       <div className="mt-0.5 pl-7 text-[0.6875rem] text-ink-400 flex flex-wrap items-center gap-x-3 gap-y-1">

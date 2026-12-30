@@ -972,6 +972,8 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
         controllers: 'controllers' in given ? rn.controllers : merged[i]!.controllers,
         secretRoads: 'secretRoads' in given ? rn.secretRoads : merged[i]!.secretRoads,
         journey: 'journey' in given ? rn.journey : merged[i]!.journey,
+        onArrival: 'onArrival' in given ? rn.onArrival : merged[i]!.onArrival,
+        tally: 'tally' in given ? rn.tally : merged[i]!.tally,
       };
     });
     if (merged.length > 50) return c.json({ error: 'Too many retinues' }, 400);
@@ -1022,6 +1024,11 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
     routeTo: z
       .array(z.union([z.string().max(120), z.object({ q: z.number().int(), r: z.number().int() })]))
       .max(50)
+      .optional(),
+    /** What it carries (#200): counted on its group's tally when delivered or intercepted. */
+    cargo: z
+      .object({ label: z.string().max(60).default(''), value: z.number().min(0).max(1_000_000_000).default(0) })
+      .nullable()
       .optional(),
     /**
      * Always create, as the next of a numbered series (#198): `label`
@@ -1153,6 +1160,7 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       observe: input.observe ?? existing?.observe ?? false,
       observation: input.observation ?? existing?.observation ?? 10,
       journal: existing?.journal ?? [],
+      cargo: input.cargo !== undefined ? input.cargo : (existing?.cargo ?? null),
     };
     // A re-placed token starts fresh: its old journey no longer applies.
     const moved = existing && (existing.q !== q || existing.r !== r);

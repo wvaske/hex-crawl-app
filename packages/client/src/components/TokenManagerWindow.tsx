@@ -764,7 +764,49 @@ function TokenEditor({
               />
             </Field>
           )}
+          {npc && (
+            <Field label="Cargo (DM only)">
+              <DraftInput
+                value={token.cargo?.label ?? ''}
+                maxLength={60}
+                placeholder="What it carries"
+                onCommit={(label) =>
+                  patch({ cargo: label || token.cargo?.value ? { label, value: token.cargo?.value ?? 0 } : null })
+                }
+              />
+            </Field>
+          )}
+          {npc && (
+            <Field label="Cargo value">
+              <DraftInput
+                type="number"
+                min={0}
+                value={token.cargo ? String(token.cargo.value) : ''}
+                placeholder="0"
+                title="A plain number, in whatever unit you count in. Added to the group's tally when the cargo is delivered or the mover is intercepted."
+                onCommit={(v) => {
+                  const value = Math.max(0, Number(v) || 0);
+                  patch({ cargo: value || token.cargo?.label ? { label: token.cargo?.label ?? '', value } : null });
+                }}
+              />
+            </Field>
+          )}
         </div>
+        {npc && (
+          <div className="mt-2.5">
+            <Button
+              size="sm"
+              variant="danger"
+              title={`Take ${name} off the map and count its cargo as lost on its group's tally. Undoable.`}
+              onClick={() => {
+                if (!confirm(`Intercept ${name}? It leaves the map and its cargo counts as lost.`)) return;
+                send({ kind: 'token.intercept', tokenId: token.id });
+              }}
+            >
+              ⚔️ Intercepted
+            </Button>
+          </div>
+        )}
       </Section>
 
       {npc && (
@@ -872,6 +914,7 @@ function GroupEditor({
   const onRoad = movers.filter((m) => m.retinueId === group.id && m.routeLeft > 0);
   const ownTravel = members.filter((t) => t.travelMode !== null || t.pace !== null).length;
   const maps = useSession((s) => s.state?.maps ?? []);
+  const tally = group.tally;
   // The standing journey (#198): what a new member walks.
   const journey = group.journey;
   const journeyMap = journey ? maps.find((m) => m.id === journey.mapId) : undefined;
@@ -1039,6 +1082,44 @@ function GroupEditor({
           </div>
         )}
         {journeyNote && <p className="text-[0.6875rem] text-brass-300 mt-1.5">{journeyNote}</p>}
+      </Section>
+
+      <Section title="Cargo and tally">
+        <div className={GRID}>
+          <Field label="At the end of a route">
+            <Select
+              value={group.onArrival ?? 'stay'}
+              title="Deliver: a member that finishes a route (not a patrol) leaves the map and its cargo is added to the tally."
+              onChange={(e) => patch({ onArrival: e.target.value as 'stay' | 'deliver' })}
+            >
+              <option value="stay">Stay there</option>
+              <option value="deliver">Deliver the cargo and leave the map</option>
+            </Select>
+          </Field>
+          <div />
+          {(
+            [
+              ['delivered', 'Delivered (value)'],
+              ['deliveredCount', 'Deliveries'],
+              ['lost', 'Lost (value)'],
+              ['lostCount', 'Intercepted'],
+            ] as const
+          ).map(([key, label]) => (
+            <Field key={key} label={label}>
+              <DraftInput
+                type="number"
+                min={0}
+                required
+                value={String(tally[key])}
+                title="Counted automatically. Type over it to correct the count."
+                onCommit={(v) => {
+                  const n = Math.max(0, Number(v) || 0);
+                  patch({ tally: { ...tally, [key]: key.endsWith('Count') ? Math.round(n) : n } });
+                }}
+              />
+            </Field>
+          ))}
+        </div>
       </Section>
 
       {first ? (
@@ -1466,6 +1547,8 @@ function NewGroup({ groups, go }: { groups: Retinue[]; go: (view: TokenManagerVi
             controllers: [],
             secretRoads: false,
             journey: null,
+            onArrival: 'stay' as const,
+            tally: { delivered: 0, deliveredCount: 0, lost: 0, lostCount: 0 },
           },
         ],
       },

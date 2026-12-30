@@ -217,6 +217,7 @@ function fullState(): CampaignState {
           observe: false,
           observation: 10,
           journal: [],
+          cargo: null,
         },
         {
           id: 't2',
@@ -250,6 +251,7 @@ function fullState(): CampaignState {
           observe: false,
           observation: 10,
           journal: [],
+          cargo: null,
         },
         {
           id: 't3',
@@ -283,6 +285,7 @@ function fullState(): CampaignState {
           observe: false,
           observation: 10,
           journal: [],
+          cargo: null,
         },
         {
           id: 't4',
@@ -316,6 +319,7 @@ function fullState(): CampaignState {
           observe: false,
           observation: 10,
           journal: [],
+          cargo: null,
         },
       ],
       markers: [

@@ -141,7 +141,7 @@ Throw `new PluginError('message', status?)` for expected failures (400 default;
 | `ctx.gameDate()` | The in-game date and time as the party sees it (calendar-aware). |
 | `ctx.log(text, opts?)` | Writes to the game log (History → Log). `visibility`: `'all'` (default), `'dm'`, or a seat id (that seat + the DM). `toast: true` also pops a toast for everyone who can see it. `data` is free-form. |
 | `ctx.notify(topic?, audience?)` | Tells connected clients your data changed; panels using `usePluginQuery` refetch. Call it after every mutation. |
-| `ctx.campaign` | Name, settings, clock. |
+| `ctx.campaign` | Name, settings, clock. `settings.retinues` holds each group with its `tally` (cargo delivered and lost, #200): read it for a goal tracker, and filter what you return, because the tally is DM only. |
 | `ctx.runtime`, `ctx.hub` | Escape hatches into the core (`CampaignRuntime`, the WS hub). Prefer everything above; if you reach for these, read docs/AI-DEVELOPMENT.md first. |
 
 ### Rules that keep plugins safe

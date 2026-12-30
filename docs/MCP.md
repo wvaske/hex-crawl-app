@@ -351,6 +351,11 @@ set in the app (Tokens → the group → Standing journey). Without one, give a
 position (`q`/`r`, or `at` with a location title) and optionally `routeTo`.
 `routeTo: []` means "no route" and is respected.
 
+Add `"cargo": { "label": "Silver bars", "value": 500 }` to say what it carries.
+When the group is set to deliver on arrival, a member that finishes its route
+leaves the map and its cargo value is added to the group's tally, which
+`list_groups` returns (`tally.delivered`, `tally.lost` and their counts).
+
 ### `generate_settlement_clues`
 
 ```json

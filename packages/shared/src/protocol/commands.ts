@@ -319,6 +319,8 @@ export const TokenCreateCommand = z.object({
   note: z.string().max(300).optional(),
   /** Start the new member on its group's standing journey (#198). */
   journey: z.boolean().optional(),
+  /** What it carries (#200). */
+  cargo: z.object({ label: z.string().max(60), value: z.number().min(0).max(1_000_000_000) }).nullable().optional(),
 });
 
 export const TokenUpdateCommand = z.object({
@@ -344,6 +346,8 @@ export const TokenUpdateCommand = z.object({
       tracksDcPerDay: z.number().min(0).max(30),
       tracksExpireDays: z.number().min(0.1).max(365),
       contentId: z.string().nullable(),
+      /** What it carries (#200); null clears it. DM only. */
+      cargo: z.object({ label: z.string().max(60), value: z.number().min(0).max(1_000_000_000) }).nullable(),
       observe: z.boolean(),
       observation: z.number().int().min(1).max(40),
       visibleThroughFog: z.boolean(),
@@ -381,6 +385,15 @@ export const GroupUpdateCommand = z.object({
       secretRoads: z.boolean(),
       /** The journey new members inherit (#198); null clears it. */
       journey: GroupJourneySchema.nullable(),
+      /** What a member does at the end of a route (#200). */
+      onArrival: z.enum(['stay', 'deliver']),
+      /** The DM correcting the count by hand (#200). */
+      tally: z.object({
+        delivered: z.number().min(0),
+        deliveredCount: z.number().int().min(0),
+        lost: z.number().min(0),
+        lostCount: z.number().int().min(0),
+      }),
     })
     .partial()
     .optional(),
@@ -411,6 +424,16 @@ export const GroupRerouteCommand = z.object({
   ...base,
   kind: z.literal('group.reroute'),
   groupId: z.string(),
+});
+
+/**
+ * DM: a mover was intercepted (#200). It is removed from the map and its
+ * cargo is added to its group's `lost` count. One undo entry.
+ */
+export const TokenInterceptCommand = z.object({
+  ...base,
+  kind: z.literal('token.intercept'),
+  tokenId: z.string(),
 });
 
 /**
@@ -977,6 +1000,7 @@ export const ClientCommandSchema = z.discriminatedUnion('kind', [
   TokenUpdateCommand,
   GroupUpdateCommand,
   GroupRerouteCommand,
+  TokenInterceptCommand,
   TokenRouteCommand,
   TokenReportCommand,
   TokenMoveCommand,
