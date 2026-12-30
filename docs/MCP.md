@@ -332,6 +332,25 @@ read. Omit `secret` or `notes` to leave them as they are.
 currently no `list_trails`/read endpoint in the integration API — see
 [Troubleshooting](#troubleshooting).
 
+### `list_groups`, `list_tokens`, `upsert_token`
+
+Movers (NPC tokens that travel as the campaign clock advances) and the groups
+they belong to. `list_groups` returns each group with its standing journey;
+`list_tokens` returns the tokens on one map.
+
+`upsert_token` matches by **`(mapId, label)`, case-insensitively**. To feed a
+group's route with a new mover, name the group and ask for a numbered series:
+
+```json
+{ "mapId": "4wkAfquT_v", "label": "Caravan", "labelSeries": true, "retinueId": "caravans" }
+```
+
+That always creates a token ("Caravan 7" when 1 to 6 exist), places it at the
+start of the group's standing journey and sends it along it. The journey is
+set in the app (Tokens → the group → Standing journey). Without one, give a
+position (`q`/`r`, or `at` with a location title) and optionally `routeTo`.
+`routeTo: []` means "no route" and is respected.
+
 ### `generate_settlement_clues`
 
 ```json
@@ -362,7 +381,11 @@ missing/wrong key returns `401 {"error": "Unauthorized"}`.
 | `GET` | `/maps/:mapId/content` | — | List all locations on a map. |
 | `POST` | `/content` | `IntegrationContentSchema` (see below) | Upsert by `(mapId, title)`. See merge-semantics warning above. |
 | `DELETE` | `/content/:contentId` | — | Delete a location. |
-| `POST` | `/trails` | `{mapId, name, glyph?, dmNotes?, gate?, cells}` | Upsert by `(mapId, name)`. |
+| `POST` | `/trails` | `{mapId, name, glyph?, dmNotes?, gate?, cells, kind?, secret?, notes?}` | Upsert by `(mapId, name)`. |
+| `GET` | `/retinues` | — | List groups, with their standing journeys. |
+| `POST` | `/retinues` | `{retinues: Retinue[]}` | Upsert groups by id. Settings made in the app survive when the body omits them. |
+| `GET` | `/maps/:mapId/tokens` | — | List the tokens on a map. |
+| `POST` | `/tokens` | `{mapId, label, labelSeries?, retinueId?, q?, r?, at?, routeTo?, ...}` | Upsert an NPC token by `(mapId, label)`; `labelSeries` always creates the next of a numbered series. |
 | `POST` | `/generate-settlement-clues` | `{mapId}` | Generate standard clues for settlements missing them. |
 
 `IntegrationContentSchema` fields: `mapId`, `title`, `x?`/`y?` or `q?`/`r?`,

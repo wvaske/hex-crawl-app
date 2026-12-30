@@ -13,6 +13,8 @@ import {
   ContentTypeSchema,
   GateSchema,
   TrailNoteSchema,
+  convertHex,
+  nextSeriesLabel,
   RetinueSchema,
   pixelToHex,
   seededRng,
@@ -24,7 +26,7 @@ import { evaluateTrails } from '../engine/trails.js';
 import { discoverCampaigns, mintToken, stopConnector } from '../engine/ddbGameLog.js';
 import { fetchDdbCharacter, parseDdbId } from '../engine/ddb.js';
 import { generateSettlementClues } from '../engine/settlements.js';
-import { planRoute } from '../engine/travellers.js';
+import { followGroupJourney, planRoute } from '../engine/travellers.js';
 import {
   CREATE_PASSWORD,
   MAX_UPLOAD_BYTES,
@@ -939,6 +941,13 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
 
   // -- retinues ----------------------------------------------------------------
 
+  /** List the groups (retinues, caravans…): what a spawner needs to pick a `retinueId` (#198). */
+  app.get('/api/integration/campaigns/:id/retinues', (c) => {
+    const runtime = integrationAuth(c);
+    if (!runtime) return c.json({ error: 'Unauthorized' }, 401);
+    return c.json({ retinues: runtime.campaign.settings.retinues });
+  });
+
   /** Upsert retinues by id (the seed script's first step). */
   app.post('/api/integration/campaigns/:id/retinues', async (c) => {
     const runtime = integrationAuth(c);
@@ -963,6 +972,7 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
         playerVisibility: 'playerVisibility' in given ? rn.playerVisibility : merged[i]!.playerVisibility,
         controllers: 'controllers' in given ? rn.controllers : merged[i]!.controllers,
         secretRoads: 'secretRoads' in given ? rn.secretRoads : merged[i]!.secretRoads,
+        journey: 'journey' in given ? rn.journey : merged[i]!.journey,
       };
     });
     if (merged.length > 50) return c.json({ error: 'Too many retinues' }, 400);
@@ -1014,6 +1024,12 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       .array(z.union([z.string().max(120), z.object({ q: z.number().int(), r: z.number().int() })]))
       .max(50)
       .optional(),
+    /**
+     * Always create, as the next of a numbered series (#198): `label`
+     * "Caravan" becomes "Caravan 7" when 1 to 6 exist. How a spawner feeds a
+     * route without tracking which names are taken.
+     */
+    labelSeries: z.boolean().optional(),
   });
 
   /**
@@ -1038,9 +1054,19 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       );
       return hit ? { q: hit.q, r: hit.r } : null;
     };
-    const existing = [...rt.tokens.values()].find(
-      (t) => t.kind === 'npc' && t.label.toLowerCase() === input.label.toLowerCase(),
-    );
+    if (input.labelSeries) {
+      // Numbers already used anywhere in the campaign: movers change maps.
+      const labels: string[] = [];
+      for (const state of runtime.mapStates.values()) {
+        for (const t of state.tokens.values()) labels.push(t.label);
+      }
+      input.label = nextSeriesLabel(input.label, labels);
+    }
+    const existing = input.labelSeries
+      ? undefined
+      : [...rt.tokens.values()].find(
+          (t) => t.kind === 'npc' && t.label.toLowerCase() === input.label.toLowerCase(),
+        );
     let q = input.q;
     let r = input.r;
     if ((q === undefined || r === undefined) && input.at) {
@@ -1049,15 +1075,40 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       q = hit.q;
       r = hit.r;
     }
-    if (q === undefined || r === undefined) {
-      if (!existing) return c.json({ error: 'Provide q/r or `at` (a content title)' }, 400);
-      q = existing.q;
-      r = existing.r;
-    }
     const retinue = runtime.campaign.settings.retinues.find(
       (rn) => rn.id === (input.retinueId ?? existing?.retinueId ?? null),
     );
+    if ((q === undefined || r === undefined) && !existing) {
+      // A new member of a group with a standing journey appears at its start (#198).
+      const j = retinue?.journey;
+      const start =
+        j?.start && (j.mapId === input.mapId ? j.start : convertHex(runtime.maps, j.mapId, input.mapId, j.start));
+      if (start) {
+        q = start.q;
+        r = start.r;
+      }
+    }
+    if (q === undefined || r === undefined) {
+      if (!existing)
+        return c.json(
+          { error: 'Provide q/r or `at` (a content title), or a group whose journey has a start' },
+          400,
+        );
+      q = existing.q;
+      r = existing.r;
+    }
     const id = existing?.id ?? nanoid(10);
+    // A new member is seen the way its group's members already are (#198): a
+    // caravan the DM keeps hidden must not gain a visible member because the
+    // spawner forgot a flag. With no member to copy, only a retinue (which
+    // reports its own position) shows through the fog.
+    let peer: Token | undefined;
+    if (!existing && retinue) {
+      for (const state of runtime.mapStates.values()) {
+        peer = [...state.tokens.values()].find((t) => t.kind === 'npc' && t.retinueId === retinue.id);
+        if (peer) break;
+      }
+    }
     const token: Token = {
       id,
       mapId: input.mapId,
@@ -1069,12 +1120,16 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       color: input.color ?? existing?.color ?? retinue?.color ?? '#8d4a4a',
       glyph: input.glyph ?? existing?.glyph ?? retinue?.glyph ?? '',
       icon: input.icon ?? existing?.icon ?? retinue?.icon ?? '',
-      playerVisible: input.playerVisible ?? existing?.playerVisible ?? true,
+      playerVisible: input.playerVisible ?? existing?.playerVisible ?? peer?.playerVisible ?? true,
       partyId: existing?.partyId ?? null,
       retinueId: input.retinueId !== undefined ? input.retinueId : (existing?.retinueId ?? null),
       travelMode: input.travelMode !== undefined ? input.travelMode : (existing?.travelMode ?? null),
       pace: input.pace !== undefined ? input.pace : (existing?.pace ?? null),
-      visibleThroughFog: input.visibleThroughFog ?? existing?.visibleThroughFog ?? Boolean(retinue),
+      visibleThroughFog:
+        input.visibleThroughFog ??
+        existing?.visibleThroughFog ??
+        peer?.visibleThroughFog ??
+        (retinue ? (retinue.kind ?? 'retinue') === 'retinue' : false),
       note: input.note ?? existing?.note ?? '',
       route: existing?.route ?? [],
       travelCredit: existing?.travelCredit ?? 0,
@@ -1118,8 +1173,14 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
     }
     if (existing) runtime.updateToken(input.mapId, id, token);
     else runtime.createToken(token);
+    // A new member with no journey of its own takes up its group's (#198).
+    // `routeTo: []` says "no route" and is respected.
+    let routeHexes = token.route.length;
+    if (!existing && !input.routeTo && followGroupJourney(runtime, token)) {
+      routeHexes = runtime.findToken(id)?.route.length ?? 0;
+    }
     hub.scheduleSync(runtime);
-    return c.json({ tokenId: id, q, r, routeHexes: token.route.length, updated: Boolean(existing) });
+    return c.json({ tokenId: id, label: token.label, q, r, routeHexes, updated: Boolean(existing) });
   });
 
   /** Upsert a trail by (mapId, name): an ordered path of push-direction cells. */

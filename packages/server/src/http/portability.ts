@@ -413,9 +413,29 @@ export function importCampaign(
         timeJson = null;
       }
     }
+    // A group's standing journey (#198) names a map: remap it, or drop the
+    // journey when that map did not survive, so it never points at nothing.
+    let settingsJson = str(data.campaign.settings) ?? null;
+    if (settingsJson) {
+      try {
+        const settings = JSON.parse(settingsJson) as {
+          retinues?: { journey?: { mapId?: string } | null }[];
+        };
+        for (const group of settings.retinues ?? []) {
+          if (!group.journey) continue;
+          const remapped = mapMap.get(String(group.journey.mapId ?? ''));
+          if (remapped) group.journey.mapId = remapped;
+          else group.journey = null;
+        }
+        settingsJson = JSON.stringify(settings);
+      } catch {
+        // Leave an unreadable blob as it was; the runtime's own parse decides.
+      }
+    }
     counts.campaign = insertRows(db, 'campaign', [
       {
         ...data.campaign,
+        ...(settingsJson !== null ? { settings: settingsJson } : {}),
         id: campaignId,
         name,
         dm_secret: dmSecret,

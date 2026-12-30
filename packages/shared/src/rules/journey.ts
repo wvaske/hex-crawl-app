@@ -114,3 +114,32 @@ export function planJourney(
 export function journeyMph(mode: TravelMode, pace: TravelPace): number {
   return mode.mph * PACE_MULTIPLIER[pace];
 }
+
+/**
+ * How far off the straight line between two waypoints a mover may stand and
+ * still count as "on that leg" of a journey (hexes of detour).
+ */
+export const JOURNEY_LEG_SLACK = 2;
+
+/**
+ * The waypoints of a standing journey still ahead of a mover at `pos` (#198).
+ * A member dropped in part-way along continues from there rather than walking
+ * back to the first waypoint: if it stands on (or within a small detour of) a
+ * leg between two waypoints, the leg's far end is its next stop. Otherwise it
+ * heads for the first waypoint. Ties go to the later leg, so a mover standing
+ * exactly on a waypoint moves on to the next one.
+ */
+export function remainingWaypoints(pos: HexCoord, waypoints: HexCoord[]): HexCoord[] {
+  let next = 0;
+  let best = Infinity;
+  for (let i = 1; i < waypoints.length; i++) {
+    const a = waypoints[i - 1]!;
+    const b = waypoints[i]!;
+    const detour = hexDistance(pos, a) + hexDistance(pos, b) - hexDistance(a, b);
+    if (detour <= JOURNEY_LEG_SLACK && detour <= best) {
+      best = detour;
+      next = i;
+    }
+  }
+  return waypoints.slice(next).map((w) => ({ q: w.q, r: w.r }));
+}

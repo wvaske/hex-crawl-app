@@ -322,6 +322,50 @@ export const GroupControllerSchema = z.object({
 });
 export type GroupController = z.infer<typeof GroupControllerSchema>;
 
+/**
+ * A group's standing journey (#198): the route its members run. A new member
+ * picks it up from where it stands, so feeding a route with a fresh caravan
+ * is one call. Waypoints are in `mapId`'s grid; a member on a connected map
+ * gets them restated in its own.
+ */
+export const GroupJourneySchema = z.object({
+  mapId: z.string(),
+  /** Where new members appear when the spawner names no place. */
+  start: z.object({ q: z.number().int(), r: z.number().int() }).nullable().default(null),
+  waypoints: z.array(z.object({ q: z.number().int(), r: z.number().int() })).min(1).max(50),
+  /** Members patrol it (loop) rather than stop at the end. */
+  loop: z.boolean().default(false),
+});
+export type GroupJourney = z.infer<typeof GroupJourneySchema>;
+
+/** Longest token label. */
+export const TOKEN_LABEL_MAX = 60;
+
+/**
+ * The next label of a numbered series (#198): "Caravan" → "Caravan 7" when
+ * the highest "Caravan N" among `labels` is 6. The base is shortened to keep
+ * the number inside the label limit, and the same shortened base is what
+ * existing members are matched against, so a long name still counts up.
+ */
+export function nextSeriesLabel(base: string, labels: Iterable<string>): string {
+  const all = [...labels].map((l) => l.toLowerCase());
+  // Room for the separator and the number; one more digit if we roll over.
+  for (let digits = 1; digits <= 9; digits++) {
+    const stem = base.slice(0, TOKEN_LABEL_MAX - 1 - digits).trimEnd();
+    const low = `${stem.toLowerCase()} `;
+    let highest = 0;
+    for (const l of all) {
+      if (!l.startsWith(low)) continue;
+      const rest = l.slice(low.length);
+      if (!/^[0-9]+$/.test(rest)) continue;
+      highest = Math.max(highest, Number(rest));
+    }
+    const label = `${stem} ${highest + 1}`;
+    if (label.length <= TOKEN_LABEL_MAX) return label;
+  }
+  return base.slice(0, TOKEN_LABEL_MAX);
+}
+
 export const RetinueSchema = z.object({
   id: z.string().min(1).max(40),
   name: z.string().min(1).max(60),
@@ -348,6 +392,8 @@ export const RetinueSchema = z.object({
    * players command or can watch would trace the hidden way for them.
    */
   secretRoads: z.boolean().default(false),
+  /** DM only: the journey new members inherit (#198); null = none. */
+  journey: GroupJourneySchema.nullable().default(null),
 });
 export type Retinue = z.infer<typeof RetinueSchema>;
 
