@@ -119,7 +119,14 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
           // A secret road (#197) is not terrain to them: it arrives as signs.
           trails: mapState.trails
             .filter(isPublicRoad)
-            .map((t) => ({ ...t, dmNotes: '', cells: t.cells.filter((c) => fogAt(c.q, c.r) !== 'hidden') }))
+            // Notes are per-character knowledge (a road that was secret may
+            // still carry them): never part of the road itself.
+            .map((t) => ({
+              ...t,
+              dmNotes: '',
+              notes: [],
+              cells: t.cells.filter((c) => fogAt(c.q, c.r) !== 'hidden'),
+            }))
             .filter((t) => t.cells.length > 0),
           trailSigns: computeTrailSigns(full, viewer.characterId),
           // The party's own travel history (#66): where they've been, when
