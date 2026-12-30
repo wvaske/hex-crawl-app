@@ -152,6 +152,17 @@ describe('what players see of a secret road', () => {
     expect(trails[0]!.cells).toHaveLength(3);
   });
 
+  it('a road made public does not hand out the notes it carried', () => {
+    const { seat } = party(-3, 3);
+    const id = road({ notes: [{ text: 'Whose road this is.', gate: { kind: 'skill', skill: 'survival', dc: 25, maxDistance: 0, mode: 'passive' } }] });
+    runtime.setFog(mapId, CROSSING, 'explored');
+    // `notes` omitted: the trail keeps them, the players' copy must not.
+    dm({ kind: 'trail.upsert', trail: { id, mapId, name: 'The quiet way', glyph: '🛤', dmNotes: '', gate: { kind: 'auto' }, cells: CROSSING, kind: 'road', secret: false } } as never);
+    expect(runtime.findTrail(id)!.notes).toHaveLength(1);
+    expect(viewFor(seat).mapState!.trails[0]!.notes).toEqual([]);
+    expect(JSON.stringify(viewFor(seat))).not.toContain('Whose road this is.');
+  });
+
   it('a party that crosses it mid-journey finds the stretch it crossed', () => {
     const { tokenId, seat, charId } = party();
     const id = road();
@@ -218,6 +229,18 @@ describe('notes: what a finder can tell, tier by tier', () => {
     expect(runtime.trailDiscoveries.size).toBe(1);
     dm({ kind: 'check.roll', skill: 'investigation', dc: null, characterIds: [charId], mapId, hex: { q: 2, r: 0 } } as never);
     expect(runtime.trailDiscoveries.size).toBe(1);
+    expect(viewFor(seat).mapState!.trailSigns[0]!.notes).toEqual([NOTES[0]!.text, NOTES[1]!.text, NOTES[3]!.text]);
+  });
+
+  it('a stretch first found by a search also gives up what passive senses reach', () => {
+    const { tokenId, seat, charId } = party();
+    // Only a rolled investigation finds the road at all.
+    road({ gate: { kind: 'skill', skill: 'investigation', dc: 2, maxDistance: 0, mode: 'active' }, notes: NOTES });
+    dm({ kind: 'token.move', tokenId, q: 2, r: 0, teleport: false } as never);
+    expect(runtime.trailDiscoveries.size).toBe(0);
+    dm({ kind: 'check.roll', skill: 'investigation', dc: null, characterIds: [charId], mapId, hex: { q: 2, r: 0 } } as never);
+    expect(runtime.trailDiscoveries.size).toBe(1);
+    // The "anyone" note, the passive survival one, and the investigation one.
     expect(viewFor(seat).mapState!.trailSigns[0]!.notes).toEqual([NOTES[0]!.text, NOTES[1]!.text, NOTES[3]!.text]);
   });
 

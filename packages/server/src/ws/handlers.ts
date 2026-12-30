@@ -37,6 +37,7 @@ import {
   formatDuration,
   GridStyleSchema,
   hexDistance,
+  gateOpensPassively,
   isPublicRoad,
   isSecretRoad,
   INHERITABLE_MAP_FIELDS,
@@ -2421,9 +2422,16 @@ export function applySearchRoll(
             notes: [],
           });
         // Notes (#197): on a stretch the character has found, now or before,
-        // the roll can read what their passive senses could not.
-        const notes = noteTrailCell(ctx.runtime, trail, i, r.characterId, known, (gate) =>
-          beats(gate, distance),
+        // the roll can read what their passive senses could not. What those
+        // senses do reach is read too: a stretch first found by this search
+        // has had no passive pass yet.
+        const notes = noteTrailCell(
+          ctx.runtime,
+          trail,
+          i,
+          r.characterId,
+          known,
+          (gate) => beats(gate, distance) || gateOpensPassively(gate, character, distance).opens,
         );
         if (newCell || notes.length) {
           trailFinds.push({
