@@ -207,6 +207,56 @@ describe('a travelling party', () => {
   });
 });
 
+describe('who counts as meeting', () => {
+  it('a mover that set out with the party and keeps pace with it never stops it', () => {
+    const p = party(0, 0);
+    mover('Escort', 0, 0, { q: 3, r: 0 }, { travelMode: 'foot' });
+    dm({ kind: 'token.move', tokenId: p.tokenId, q: 3, r: 0, teleport: false } as never);
+    expect(runtime.findToken(p.tokenId)).toMatchObject({ q: 3, r: 0 });
+    expect(meetings()).toHaveLength(0);
+  });
+
+  it('a random encounter on entering the hex comes first: the clock does not run on to the mover', () => {
+    const p = party(0, 0);
+    const t = mover('Caravan 1', 4, 0, { q: 0, r: 0 });
+    dm({
+      kind: 'encounterTable.upsert',
+      table: { id: null, name: 'Anywhere', terrains: [], die: '1d6', entries: [{ min: 1, max: 6, text: 'Wolves', quantity: '' }] },
+    } as never);
+    // Every hex is a check and every check triggers.
+    dm({ kind: 'map.update', mapId, patch: { encounterCheck: { autoEvery: 1, threshold: 1 } } } as never);
+    const start = clock();
+    dm({ kind: 'token.move', tokenId: p.tokenId, q: 4, r: 0, teleport: false } as never);
+    // The wolves are at 120, on arrival in (1,0); the caravan would be there at 180.
+    expect(runtime.findToken(p.tokenId)).toMatchObject({ q: 1, r: 0 });
+    expect(clock()).toBe(start + 120);
+    expect(runtime.findToken(t.id)).toMatchObject({ q: 2, r: 0 });
+    expect(meetings()).toHaveLength(0);
+  });
+
+  it('party members in different hexes each walk their own line, and only those in the hex roll', () => {
+    const a = party(0, 0);
+    dm({
+      kind: 'character.create',
+      character: { name: 'Rearguard', color: '#0000aa', glyph: '', speed: 30, skills: { stealth: 4 }, extra: { bio: '', appearance: '', goals: '', inventory: '', notes: '' } },
+    } as never);
+    const rearId = [...runtime.characters.values()].find((c) => c.name === 'Rearguard')!.id;
+    dm({ kind: 'token.create', mapId, q: 0, r: 1, tokenKind: 'pc', characterId: rearId, label: 'Rearguard', color: '#0000aa', glyph: '', playerVisible: true } as never);
+    const rear = tokens().find((t) => t.label === 'Rearguard')!;
+    runtime.updateToken(mapId, a.tokenId, { partyId: 'p1' });
+    runtime.updateToken(mapId, rear.id, { partyId: 'p1' });
+    // On the rearguard's line, not the scout's.
+    mover('Camp', 3, 1, null);
+    dm({ kind: 'token.move', tokenId: a.tokenId, q: 6, r: 0, teleport: false } as never);
+    expect(runtime.findToken(a.tokenId)).toMatchObject({ q: 3, r: 0 });
+    expect(runtime.findToken(rear.id)).toMatchObject({ q: 3, r: 1 });
+    expect(meetings()).toHaveLength(1);
+    const data = meetings()[0]!.data as { q: number; r: number; rolls: { partyStealth: { name: string }[] } };
+    expect(data).toMatchObject({ q: 3, r: 1 });
+    expect(data.rolls.partyStealth.map((x) => x.name)).toEqual(['Rearguard']);
+  });
+});
+
 describe('the dry run before a party move', () => {
   it('leaves the movers exactly as a plain tick would', () => {
     const run = (meetsParty: boolean) => {

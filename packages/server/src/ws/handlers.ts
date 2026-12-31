@@ -2077,7 +2077,7 @@ function runTravellers(
   ctx: Ctx,
   beforeMinutes: number,
   afterMinutes: number,
-  walking: { track: PartyTrack; tokenIds: ReadonlySet<string> } | null = null,
+  walking: { tracks: PartyTrack[]; tokenIds: ReadonlySet<string> } | null = null,
 ): TravellerTick {
   const moves = advanceTravellers(ctx.runtime, beforeMinutes, afterMinutes, ctx.rng);
   const prunes = pruneTracks(ctx.runtime, afterMinutes);
@@ -2172,12 +2172,12 @@ function reportMeetings(
   moves: TravellerMove[],
   beforeMinutes: number,
   afterMinutes: number,
-  walking: { track: PartyTrack; tokenIds: ReadonlySet<string> } | null,
+  walking: { tracks: PartyTrack[]; tokenIds: ReadonlySet<string> } | null,
 ): NonNullable<TravellerTick['meetings']> {
   const runtime = ctx.runtime;
   if (!meetingGroups(runtime).size) return [];
   const tracks = [
-    ...(walking ? [walking.track] : []),
+    ...(walking?.tracks ?? []),
     ...standingTracks(runtime, beforeMinutes, afterMinutes, walking?.tokenIds),
   ];
   const stamped: NonNullable<TravellerTick['meetings']> = [];
@@ -2230,7 +2230,7 @@ function reportMeetings(
  * puts everything back: nothing is committed and no dice are rolled. The real
  * tick then runs only as far as the party actually gets.
  */
-function previewMeeting(ctx: Ctx, track: PartyTrack, beforeMinutes: number, endMinutes: number): Meeting | null {
+function previewMeeting(ctx: Ctx, tracks: PartyTrack[], beforeMinutes: number, endMinutes: number): Meeting | null {
   const runtime = ctx.runtime;
   // A mover that only banked minutes leaves no move record to restore from.
   const credits: [string, number][] = [];
@@ -2240,7 +2240,7 @@ function previewMeeting(ctx: Ctx, track: PartyTrack, beforeMinutes: number, endM
     }
   }
   const moves = advanceTravellers(runtime, beforeMinutes, endMinutes, null);
-  const first = findMeetings(runtime, [track], moves, beforeMinutes, endMinutes)[0] ?? null;
+  const first = findMeetings(runtime, tracks, moves, beforeMinutes, endMinutes)[0] ?? null;
   restoreTravellers(runtime, { moves, prunes: [] });
   for (const [id, credit] of credits) {
     const t = runtime.findToken(id);
@@ -2840,9 +2840,30 @@ function performTravel(
   // (a caravan can roll in while the party is still crossing the hex). Worked
   // out against the movers' planned steps before anything is committed, so
   // the tick below only covers the stretch actually walked.
-  const pcIds = partyMembers(ctx, token)
-    .filter((m) => m.kind === 'pc' && m.characterId)
-    .map((m) => m.characterId!);
+  // Party members keep their places as the party moves, so each distinct
+  // offset from the dragged token walks its own line of hexes, with only the
+  // characters standing there.
+  const pcLines = new Map<string, { dq: number; dr: number; characterIds: string[] }>();
+  for (const m of partyMembers(ctx, token)) {
+    if (m.kind !== 'pc') continue;
+    const dq = m.q - token.q;
+    const dr = m.r - token.r;
+    const line = pcLines.get(`${dq},${dr}`) ?? { dq, dr, characterIds: [] };
+    if (m.characterId) line.characterIds.push(m.characterId);
+    pcLines.set(`${dq},${dr}`, line);
+  }
+  const walkingTracks = (base: HexCoord, walk: HexCoord[], arrivals: number[], start: number, end: number) =>
+    [...pcLines.values()].map((l) =>
+      walkingTrack(
+        map.id,
+        { q: base.q + l.dq, r: base.r + l.dr },
+        walk.map((h) => ({ q: h.q + l.dq, r: h.r + l.dr })),
+        arrivals,
+        start,
+        end,
+        l.characterIds,
+      ),
+    );
   const walkTimes = (walk: HexCoord[]): number[] => {
     const time = runtime.campaign.time;
     const perHex = minutesPerHex(
@@ -2858,7 +2879,7 @@ function performTravel(
     const start = runtime.campaign.time.minutes;
     const arrivals = walkTimes(steps);
     const end = arrivals[arrivals.length - 1]!;
-    const first = previewMeeting(ctx, walkingTrack(map.id, from, steps, arrivals, start, end, pcIds), start, end);
+    const first = previewMeeting(ctx, walkingTracks(from, steps, arrivals, start, end), start, end);
     if (first) {
       // Span 0 is the hex the party set out from, span n is steps[n - 1].
       if (first.span < steps.length) {
@@ -2873,8 +2894,10 @@ function performTravel(
   if (isParty && steps.length) {
     const halt = autoEncounterChecks(ctx, map, steps);
     if (halt !== null) {
-      // Stopped short of the meeting hex: the meeting never happens.
-      if (halt + 1 < steps.length) meetingAt = null;
+      // The encounter comes first: stopped short of the meeting hex, or in
+      // it before the mover arrives. The party has not chosen to wait there,
+      // so the clock stops at the encounter and the meeting never happens.
+      if (meetingAt !== null && meetingAt > walkTimes(steps)[halt]!) meetingAt = null;
       steps = steps.slice(0, halt + 1);
       stoppedBy = 'encounter';
     }
@@ -2932,7 +2955,7 @@ function performTravel(
     logDailyWeather(ctx, before);
     // The player tick: NPCs on a route cover the same stretch of clock.
     travellerTick = runTravellers(ctx, before, arrivedMinutes, {
-      track: walkingTrack(map.id, opts.teleport ? to : from, steps, stepArrivals, before, arrivedMinutes, pcIds),
+      tracks: walkingTracks(opts.teleport ? to : from, steps, stepArrivals, before, arrivedMinutes),
       tokenIds: new Set(prior.map((p) => p.id)),
     });
   }

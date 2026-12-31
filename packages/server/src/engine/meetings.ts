@@ -160,8 +160,8 @@ function moverTracks(
 
 /**
  * The meetings of one tick, earliest first: at most one per mover. Two that
- * already shared a hex when the tick began are not meeting, they are still
- * together. A mover that met the party within the last day is left alone, so
+ * already shared a hex when the tick began are not meeting for that whole
+ * tick: they are travelling together. A mover that met the party within the last day is left alone, so
  * a party walking the same road as a caravan is not stopped at every hex.
  */
 export function findMeetings(
@@ -175,6 +175,11 @@ export function findMeetings(
   for (const mover of moverTracks(runtime, moves, start, end)) {
     let best: Meeting | null = null;
     tracks.forEach((track, ti) => {
+      // Together when the tick began: travelling in company, not meeting.
+      // That holds for the whole tick, not just the hex they started in.
+      const p0 = track.spans[0];
+      const s0 = mover.spans[0];
+      if (p0 && s0 && p0.mapId === s0.mapId && p0.q === s0.q && p0.r === s0.r) return;
       track.spans.forEach((p, si) => {
         for (const s of mover.spans) {
           if (s.mapId !== p.mapId || s.q !== p.q || s.r !== p.r) continue;
