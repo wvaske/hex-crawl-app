@@ -1,5 +1,7 @@
 import type {
+  Cargo,
   Character,
+  GroupTally,
   Content,
   HexCoord,
   JournalEntry,
@@ -13,6 +15,7 @@ import type {
 import { nanoid } from 'nanoid';
 import {
   CORE_SKILLS,
+  EMPTY_TALLY,
   MINUTES_PER_DAY,
   clueInRange,
   compassDirection,
@@ -81,6 +84,66 @@ export interface TravellerMove {
    * stands there, with the rest of its journey planned on that map.
    */
   crossed: { mapId: string; q: number; r: number } | null;
+  /**
+   * The mover finished its route in a group that delivers on arrival (#200):
+   * it was taken off the map and its cargo added to the group's tally.
+   */
+  delivered: { groupId: string; groupName: string; cargo: Cargo | null; tally: GroupTally; removed: RemovedMover } | null;
+}
+
+/** A mover taken off the map (delivered or intercepted), with what undo needs to put it back. */
+export interface RemovedMover {
+  token: Token;
+  /** Its presence content as it was: removal switches the content off. */
+  content: Content | null;
+}
+
+/**
+ * Take a mover off the map (#200). Its tracks stay and fade as usual; its
+ * presence content is switched off rather than deleted, so the discoveries
+ * players already made of it survive an undo.
+ */
+export function removeMover(runtime: CampaignRuntime, token: Token): RemovedMover {
+  const rt = runtime.requireMap(token.mapId);
+  const content = token.contentId ? structuredClone(rt.contents.get(token.contentId) ?? null) : null;
+  if (content?.enabled) runtime.upsertContent({ ...content, enabled: false });
+  runtime.deleteToken(token.mapId, token.id);
+  return { token, content };
+}
+
+/** Put a removed mover back where it stood. */
+export function restoreMover(runtime: CampaignRuntime, removed: RemovedMover): void {
+  if (!runtime.mapStates.has(removed.token.mapId)) return;
+  if (!runtime.findToken(removed.token.id)) runtime.createToken(removed.token);
+  const c = removed.content;
+  if (c && runtime.mapStates.get(c.mapId)?.contents.has(c.id)) runtime.upsertContent(c);
+}
+
+/**
+ * Add (or, with a negative `sign`, take back) one member's cargo on a group's
+ * tally. Arithmetic rather than a saved snapshot, so several deliveries in
+ * one tick undo cleanly in any order.
+ */
+export function creditTally(
+  runtime: CampaignRuntime,
+  groupId: string,
+  kind: 'delivered' | 'lost',
+  cargo: Cargo | null,
+  sign: 1 | -1 = 1,
+): GroupTally | null {
+  let result: GroupTally | null = null;
+  const value = (cargo?.value ?? 0) * sign;
+  const retinues = runtime.campaign.settings.retinues.map((g) => {
+    if (g.id !== groupId) return g;
+    const t = { ...EMPTY_TALLY, ...g.tally };
+    result =
+      kind === 'delivered'
+        ? { ...t, delivered: Math.max(0, t.delivered + value), deliveredCount: Math.max(0, t.deliveredCount + sign) }
+        : { ...t, lost: Math.max(0, t.lost + value), lostCount: Math.max(0, t.lostCount + sign) };
+    return { ...g, tally: result };
+  });
+  if (result) runtime.updateCampaign({ settings: { retinues } });
+  return result;
 }
 
 /** A stand-in character whose every passive score is the mover's observation. */
@@ -314,6 +377,7 @@ export function advanceTravellers(
         }
       }
       const arrived = remaining.length === 0 && !crossed;
+      let endedAcross = false;
       if (stepped === 0 && !arrived) {
         // Nothing crossed yet: just bank the minutes toward the next hex.
         runtime.updateToken(mapId, token.id, { travelCredit: credit });
@@ -378,10 +442,33 @@ export function advanceTravellers(
         });
         const route = target ? planRoute(runtime, target, moved, convert(goals)) : [];
         runtime.updateToken(crossed.mapId, token.id, { route, travelCredit: route.length ? credit : 0 });
+        // The journey ended on the very hex it crossed at: nothing was left
+        // to walk, and a token with an empty route is never looked at again,
+        // so this tick is its arrival. (An empty route with hexes still to go
+        // is a goal that cannot be reached over there, not an arrival.)
+        endedAcross = remaining.length === 0;
         if (token.contentId) {
           runtime.moveContentToMap(token.contentId, crossed.mapId, crossed.q, crossed.r);
         }
         crossedThisTick.add(token.id);
+      }
+      // Delivery (#200): a member of a group that delivers on arrival is done
+      // when its route is. A patrol never arrives, and a mover that only
+      // changed maps this tick is still on its way.
+      let delivered: TravellerMove['delivered'] = null;
+      const group = retinueOf(runtime, token);
+      if ((arrived || endedAcross) && !looped && !token.loop && group?.onArrival === 'deliver') {
+        const final = runtime.findToken(token.id);
+        const tally = final ? creditTally(runtime, group.id, 'delivered', final.cargo) : null;
+        if (final && tally) {
+          delivered = {
+            groupId: group.id,
+            groupName: group.name,
+            cargo: final.cargo,
+            tally,
+            removed: removeMover(runtime, final),
+          };
+        }
       }
       if (stepped > 0) {
         moves.push({
@@ -403,6 +490,7 @@ export function advanceTravellers(
           trailId,
           waypointsBefore: token.waypoints,
           crossed,
+          delivered,
         });
       }
     }
@@ -449,6 +537,12 @@ export function pruneTracks(runtime: CampaignRuntime, nowMinutes: number): Track
 /** Put travellers, their tracks and their presence back where an advance found them (undo). */
 export function restoreTravellers(runtime: CampaignRuntime, tick: TravellerTick): void {
   for (const m of tick.moves) {
+    // A delivered mover comes back first (and its cargo off the tally); the
+    // rest of the undo then finds it like any other.
+    if (m.delivered) {
+      restoreMover(runtime, m.delivered.removed);
+      creditTally(runtime, m.delivered.groupId, 'delivered', m.delivered.cargo, -1);
+    }
     if (runtime.findToken(m.tokenId)) {
       // moveTokenToMap is a plain update when the mover never left the map.
       runtime.moveTokenToMap(m.tokenId, m.mapId, {

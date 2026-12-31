@@ -323,6 +323,30 @@ export const GroupControllerSchema = z.object({
 export type GroupController = z.infer<typeof GroupControllerSchema>;
 
 /**
+ * What a mover carries (#200): a label and a unit-less value. DM only. A
+ * group that delivers on arrival adds the value to its tally.
+ */
+export const CargoSchema = z.object({
+  label: z.string().max(60).default(''),
+  value: z.number().min(0).max(1_000_000_000).default(0),
+});
+export type Cargo = z.infer<typeof CargoSchema>;
+
+/**
+ * A group's running count of what its members carried (#200): cargo that
+ * reached the end of a route, and cargo lost with a member that was
+ * intercepted. Values are sums of `Cargo.value`; counts are members.
+ */
+export const GroupTallySchema = z.object({
+  delivered: z.number().min(0).default(0),
+  deliveredCount: z.number().int().min(0).default(0),
+  lost: z.number().min(0).default(0),
+  lostCount: z.number().int().min(0).default(0),
+});
+export type GroupTally = z.infer<typeof GroupTallySchema>;
+export const EMPTY_TALLY: GroupTally = { delivered: 0, deliveredCount: 0, lost: 0, lostCount: 0 };
+
+/**
  * A group's standing journey (#198): the route its members run. A new member
  * picks it up from where it stands, so feeding a route with a fresh caravan
  * is one call. Waypoints are in `mapId`'s grid; a member on a connected map
@@ -394,6 +418,13 @@ export const RetinueSchema = z.object({
   secretRoads: z.boolean().default(false),
   /** DM only: the journey new members inherit (#198); null = none. */
   journey: GroupJourneySchema.nullable().default(null),
+  /**
+   * DM only (#200): what happens when a member finishes a route that is not
+   * a patrol. `deliver` removes it and adds its cargo to the tally.
+   */
+  onArrival: z.enum(['stay', 'deliver']).default('stay'),
+  /** DM only: the running count of cargo delivered and lost. */
+  tally: GroupTallySchema.default(EMPTY_TALLY),
 });
 export type Retinue = z.infer<typeof RetinueSchema>;
 
@@ -852,6 +883,8 @@ export const TokenSchema = z.object({
   observation: z.number().int().min(1).max(40).default(10),
   /** DM only: the unreported journal. */
   journal: z.array(JournalEntrySchema).max(5000).default([]),
+  /** DM only: what it carries (#200); null = nothing worth counting. */
+  cargo: CargoSchema.nullable().default(null),
 });
 export type Token = z.infer<typeof TokenSchema>;
 
@@ -878,6 +911,7 @@ export function tokenPlayerView(token: Token, orders = false): Token {
     observe: false,
     observation: 10,
     journal: [],
+    cargo: null,
   };
 }
 
@@ -921,6 +955,8 @@ export const MoverSummarySchema = z.object({
   withParty: z.boolean(),
   /** The party can see its hex right now (fog `visible`). */
   fogVisible: z.boolean().default(false),
+  /** DM only: what it carries (#200). */
+  cargo: CargoSchema.nullable().default(null),
 });
 export type MoverSummary = z.infer<typeof MoverSummarySchema>;
 

@@ -597,6 +597,26 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   `visibleThroughFog` defaults on only for kind `retinue`. The integration
   `retinues` upsert keeps `journey` when the body omits it, like the other
   in-app settings.
+- **Cargo, delivery and the tally (#200).** `Token.cargo` (`{label, value}`
+  or null; column `token.cargo`, JSON) is DM only: `tokenPlayerView` and
+  `moverPlayerView` null it. A group has `onArrival` (`stay` | `deliver`) and
+  `tally` (`delivered` / `lost` sums of cargo value, with member counts); the
+  filter resets both for players. With `deliver`, `advanceTravellers` ends a
+  finished, non-patrol route by `creditTally(…, 'delivered')` +
+  `removeMover`, and records it as `TravellerMove.delivered` so
+  `restoreTravellers` can `restoreMover` and take the cargo back off. A mover
+  that only crossed maps this tick has not arrived. `token.intercept` is the
+  same removal credited to `lost`, with its own undo entry. Three rules to
+  keep: the tally moves by ARITHMETIC (`creditTally` with a sign), never by a
+  saved snapshot, so several deliveries in one tick undo in any order;
+  removal switches the mover's presence content off instead of deleting it,
+  so discoveries survive an undo; and any new way a mover leaves the map for
+  good should go through `removeMover` / `restoreMover`. The DM corrects the
+  count through `group.update { tally }`. Deliveries log a DM-only `travel`
+  line with `data.delivered`, `cargo` and the new `tally`; interceptions a
+  DM-only `note` with `data.intercepted`. A campaign-specific goal (a
+  threshold, a checklist) belongs in a private plugin reading
+  `ctx.campaign.settings.retinues[].tally`.
 - **Seeding from the wiki:** `scripts/seed-retinues.mjs` + `scripts/retinues.json`
   upsert retinues (`POST /api/integration/.../retinues`) and members
   (`POST .../tokens`, matched by label; `at` / `routeTo` resolve content
