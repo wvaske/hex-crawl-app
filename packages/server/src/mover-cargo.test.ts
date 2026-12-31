@@ -218,3 +218,36 @@ describe('storage and the integration API', () => {
     expect(runtime.campaign.settings.retinues[0]!.onArrival).toBe('deliver');
   });
 });
+
+describe('delivery across a map border', () => {
+  it('a route that ends on the hex where it crosses still delivers, and undo takes it back', () => {
+    // Two maps side by side on the overview, as in map-crossing.test.ts:
+    // West owns x < 400 of the shared ground, East the rest. West (6,-3) is
+    // East (0,0).
+    const box = (x0: number, x1: number) => [
+      { x: x0, y: -1000 },
+      { x: x1, y: -1000 },
+      { x: x1, y: 1000 },
+      { x: x0, y: 1000 },
+    ];
+    const newMap = (name: string): string => {
+      const before = new Set(runtime.maps.keys());
+      dm({ kind: 'map.create', name, orientation: 'flat', hexSize: 48 } as never);
+      return [...runtime.maps.keys()].find((id) => !before.has(id))!;
+    };
+    const west = newMap('West');
+    const east = newMap('East');
+    dm({ kind: 'map.nest', mapId: west, placement: { parentId: mapId, x: 0, y: 0, scale: 1 }, outline: box(-1000, 400) } as never);
+    dm({ kind: 'map.nest', mapId: east, placement: { parentId: mapId, x: 400, y: 0, scale: 1 }, outline: box(0, 2000) } as never);
+    dm({ kind: 'token.create', mapId: west, q: 4, r: -2, tokenKind: 'npc', characterId: null, label: 'Border run', color: '#553355', glyph: '', playerVisible: false, retinueId: 'caravans', cargo: { label: 'Silver', value: 250 } } as never);
+    const t = [...runtime.requireMap(west).tokens.values()].find((x) => x.label === 'Border run')!;
+    dm({ kind: 'token.route', tokenId: t.id, waypoints: [{ q: 6, r: -3 }] } as never);
+    expect(runtime.findToken(t.id)!.route.length).toBeGreaterThan(0);
+    dm({ kind: 'time.advance', minutes: 3 * 24 * 60 } as never);
+    expect(runtime.findToken(t.id)).toBeNull();
+    expect(tally()).toMatchObject({ delivered: 250, deliveredCount: 1 });
+    dm({ kind: 'undo' } as never);
+    expect(runtime.findToken(t.id)).toMatchObject({ mapId: west, q: 4, r: -2, cargo: { label: 'Silver', value: 250 } });
+    expect(tally()).toMatchObject({ delivered: 0, deliveredCount: 0 });
+  });
+});

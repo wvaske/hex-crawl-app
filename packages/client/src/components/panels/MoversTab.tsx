@@ -51,7 +51,9 @@ function DmMoversTab() {
   const byGroup: { group: Retinue | null; rows: MoverSummary[] }[] = [
     ...groups.map((g) => ({ group: g, rows: movers.filter((m) => m.retinueId === g.id) })),
     { group: null, rows: movers.filter((m) => !m.retinueId || !groups.some((g) => g.id === m.retinueId)) },
-  ].filter((b) => b.rows.length > 0);
+    // A group with something on its tally stays listed after its last member
+    // has delivered or been intercepted: that is when the total matters.
+  ].filter((b) => b.rows.length > 0 || (b.group !== null && (b.group.tally.deliveredCount > 0 || b.group.tally.lostCount > 0)));
 
   return (
     <div>
@@ -77,7 +79,7 @@ function DmMoversTab() {
           Manage tokens
         </Button>
       </div>
-      {state.movers.length === 0 && (
+      {state.movers.length === 0 && byGroup.length === 0 && (
         <EmptyNote>
           No movers yet. Create NPC tokens with Manage tokens; give one a route and it travels as the
           campaign clock runs.

@@ -413,6 +413,7 @@ export function advanceTravellers(
         }
       }
       const arrived = remaining.length === 0 && !crossed;
+      let endedAcross = false;
       if (stepped === 0 && !arrived) {
         // Nothing crossed yet: just bank the minutes toward the next hex.
         runtime.updateToken(mapId, token.id, { travelCredit: credit });
@@ -477,6 +478,11 @@ export function advanceTravellers(
         });
         const route = target ? planRoute(runtime, target, moved, convert(goals)) : [];
         runtime.updateToken(crossed.mapId, token.id, { route, travelCredit: route.length ? credit : 0 });
+        // The journey ended on the very hex it crossed at: nothing was left
+        // to walk, and a token with an empty route is never looked at again,
+        // so this tick is its arrival. (An empty route with hexes still to go
+        // is a goal that cannot be reached over there, not an arrival.)
+        endedAcross = remaining.length === 0;
         if (token.contentId) {
           runtime.moveContentToMap(token.contentId, crossed.mapId, crossed.q, crossed.r);
         }
@@ -487,7 +493,7 @@ export function advanceTravellers(
       // changed maps this tick is still on its way.
       let delivered: TravellerMove['delivered'] = null;
       const group = retinueOf(runtime, token);
-      if (arrived && !looped && !token.loop && group?.onArrival === 'deliver') {
+      if ((arrived || endedAcross) && !looped && !token.loop && group?.onArrival === 'deliver') {
         const final = runtime.findToken(token.id);
         const tally = final ? creditTally(runtime, group.id, 'delivered', final.cargo) : null;
         if (final && tally) {
