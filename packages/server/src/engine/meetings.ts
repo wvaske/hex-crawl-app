@@ -134,7 +134,11 @@ function moverTracks(
       spans.push({ mapId: m.mapId, q: s.q, r: s.r, start: s.at, end: last ? (gone ? s.at : end) : m.steps[i + 1]!.at });
     });
     const lastAt = m.steps[m.steps.length - 1]?.at ?? end;
-    if (m.crossed) spans.push({ mapId: m.crossed.mapId, q: m.crossed.q, r: m.crossed.r, start: lastAt, end });
+    // Across the border it stands there for the rest of the tick, unless it
+    // delivered on arrival and left the map.
+    if (m.crossed) {
+      spans.push({ mapId: m.crossed.mapId, q: m.crossed.q, r: m.crossed.r, start: lastAt, end: m.delivered ? lastAt : end });
+    }
     out.push({ tokenId: m.tokenId, label: m.label, group, lastMet: m.lastMetBefore, spans });
   }
   for (const [mapId, rt] of runtime.mapStates) {
