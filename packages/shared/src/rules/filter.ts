@@ -160,7 +160,7 @@ export function filterStateForViewer(full: CampaignState, viewer: Viewer): Campa
         // DM's plan and books, not the players'.
         retinues: [...groups.values()]
           .filter((g) => knownGroups.has(g.id))
-          .map((g) => ({ ...g, secretRoads: false, journey: null, onArrival: 'stay' as const, tally: EMPTY_TALLY })),
+          .map((g) => ({ ...g, secretRoads: false, journey: null, onArrival: 'stay' as const, tally: EMPTY_TALLY, meetsParty: false, stealth: 0, passivePerception: 10 })),
         plugins: Object.fromEntries(
           Object.entries(full.campaign.settings.plugins ?? {}).map(([id, p]) => [
             id,
@@ -344,6 +344,7 @@ export function moverPlayerView(m: MoverSummary, orders: boolean): MoverSummary 
     journalClues: 0,
     fogVisible: false,
     cargo: null,
+    lastMet: null,
   };
 }
 

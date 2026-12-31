@@ -5,6 +5,7 @@ import type {
   Content,
   HexCoord,
   JournalEntry,
+  MeetingRecord,
   MapInfo,
   Retinue,
   Token,
@@ -89,6 +90,12 @@ export interface TravellerMove {
    * it was taken off the map and its cargo added to the group's tally.
    */
   delivered: { groupId: string; groupName: string; cargo: Cargo | null; tally: GroupTally; removed: RemovedMover } | null;
+  /** The group it belonged to when it walked (a delivered mover is gone by the time anyone asks). */
+  retinueId: string | null;
+  /** Every hex entered this tick, in order, with the clock minute it was entered (#199). */
+  steps: { q: number; r: number; at: number }[];
+  /** Its last meeting with the party before this tick (#199). */
+  lastMetBefore: MeetingRecord | null;
 }
 
 /** A mover taken off the map (delivered or intercepted), with what undo needs to put it back. */
@@ -217,6 +224,31 @@ export interface TrackPrune {
 export interface TravellerTick {
   moves: TravellerMove[];
   prunes: TrackPrune[];
+  /** Movers whose `lastMet` this tick rewrote (#199), with what it was before. */
+  meetings?: { tokenId: string; lastMetBefore: MeetingRecord | null }[];
+}
+
+/**
+ * The clock minute by which `need` minutes of travel window have passed since
+ * `from`. Movers only walk inside the daily window, so this is not a straight
+ * proportion of the span: a step bought with the first minutes after sunrise
+ * lands at sunrise, however long the night before it was.
+ */
+export function clockAfterWindow(
+  from: number,
+  to: number,
+  need: number,
+  settings: Parameters<typeof travelWindowMinutes>[2],
+): number {
+  if (need <= 0) return from;
+  let lo = Math.floor(from);
+  let hi = Math.ceil(to);
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (travelWindowMinutes(from, mid, settings) >= need) hi = mid;
+    else lo = mid + 1;
+  }
+  return Math.min(to, Math.max(from, lo));
 }
 
 /** The id of the first tracks trail a mover lays (later maps get their own). */
@@ -312,11 +344,11 @@ export function advanceTravellers(
       const journal = [...token.journal];
       const knownClues = new Set(journal.filter((j) => j.kind === 'clue').map((j) => j.clueId!));
       const seenHexes = new Set(journal.filter((j) => j.kind === 'hex').map((j) => hexKey(j.q, j.r)));
-      // Clock minute a step lands on: window-minutes consumed, scaled onto
-      // the real clock span (the window may be a fraction of the advance).
-      const span = toMinutes - fromMinutes;
-      const stamp = (left: number) =>
-        Math.round(fromMinutes + ((creditBefore + banked - left) / (creditBefore + banked)) * span);
+      // Clock minute a step lands on: the moment this tick's travel window
+      // has paid for it. Credit carried in from before pays first, so a step
+      // it covers lands at the start of the tick.
+      const stamp = (left: number) => clockAfterWindow(fromMinutes, toMinutes, banked - left, settings);
+      const steps: TravellerMove['steps'] = [];
       let credit = creditBefore + banked;
       let cur: HexCoord = { q: token.q, r: token.r };
       let remaining = [...routeBefore];
@@ -328,14 +360,18 @@ export function advanceTravellers(
       while (remaining.length) {
         const next = remaining[0]!;
         const cost = perHex * stepCost(rt.edges, cur, next, WALKED);
-        if (credit < cost) break;
-        credit -= cost;
+        // The hair of slack keeps a re-run that ends exactly on a step's
+        // stamp (a party halted by a meeting, #199) from losing that step to
+        // float rounding.
+        if (credit + 1e-6 < cost) break;
+        credit = Math.max(0, credit - cost);
         cur = next;
         remaining.shift();
         stepped++;
-        if (token.layTracks) laid.push({ q: cur.q, r: cur.r, at: stamp(credit) });
+        const at = stamp(credit);
+        steps.push({ q: cur.q, r: cur.r, at });
+        if (token.layTracks) laid.push({ q: cur.q, r: cur.r, at });
         if (token.observe) {
-          const at = stamp(credit);
           if (!seenHexes.has(hexKey(cur.q, cur.r))) {
             seenHexes.add(hexKey(cur.q, cur.r));
             journal.push({ at, mapId, q: cur.q, r: cur.r, kind: 'hex' });
@@ -491,6 +527,9 @@ export function advanceTravellers(
           waypointsBefore: token.waypoints,
           crossed,
           delivered,
+          retinueId: token.retinueId,
+          steps,
+          lastMetBefore: token.lastMet,
         });
       }
     }
@@ -567,6 +606,10 @@ export function restoreTravellers(runtime: CampaignRuntime, tick: TravellerTick)
         runtime.upsertContent(m.contentBefore);
       }
     }
+  }
+  for (const m of tick.meetings ?? []) {
+    const token = runtime.findToken(m.tokenId);
+    if (token) runtime.updateToken(token.mapId, token.id, { lastMet: m.lastMetBefore });
   }
   for (const p of tick.prunes) {
     runtime.upsertTrail(p.trail);

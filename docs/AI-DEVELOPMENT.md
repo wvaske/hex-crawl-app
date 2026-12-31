@@ -617,6 +617,34 @@ filtered content snapshot. Keep both transports in sync when extending discoveri
   DM-only `note` with `data.intercepted`. A campaign-specific goal (a
   threshold, a checklist) belongs in a private plugin reading
   `ctx.campaign.settings.retinues[].tally`.
+- **The party meeting a mover (#199).** A group with `meetsParty` on reports
+  it when a member and a PC token are in the same hex at the same moment
+  (`engine/meetings.ts`). No chance roll: both sides are laid out as SPANS
+  ("in this hex from minute A to minute B") and an overlap is a meeting. The
+  dice decide surprise only (`rollSurprise`: each side's Stealth roll against
+  the other's passive Perception, reaching it surprises; the group carries
+  `stealth` and `passivePerception`, the party's come off the sheets, lowest
+  Stealth and best Perception). `advanceTravellers` records every step with
+  its clock minute (`TravellerMove.steps`), and the minute is EXACT:
+  `clockAfterWindow` finds when the travel window has paid for the step, so a
+  step never lands in the hours movers are not travelling. `runTravellers`
+  calls `reportMeetings` on every tick: a DM-only `encounter` log line with
+  `data.meeting`, `surprise` and the `rolls`, and `Token.lastMet` (column
+  `token.last_met`, DM only, nulled for players) stamped on the mover.
+  `TravellerTick.meetings` carries the stamps undo puts back. Two that already
+  share a hex when the tick starts are not meeting, and a mover is not
+  reported again within `MEETING_COOLDOWN_MINUTES` of its `lastMet`. A
+  TRAVELLING party halts: `performTravel` calls `previewMeeting`, which runs
+  the movers over the planned span with no dice, reads the first meeting, and
+  puts everything back with `restoreTravellers` (plus the banked credit of
+  movers that never stepped, which leave no move record). The party's steps
+  are cut at that hex and the clock runs to the meeting minute, which can be
+  later than the party's arrival (the mover rolls in while the party is still
+  crossing). The real tick then covers only that stretch and reproduces the
+  meeting, which is why the step loop has a hair of slack on `credit < cost`.
+  The public travel line says "halted by an encounter" and never names the
+  mover. Anything new that `advanceTravellers` mutates must be restorable by
+  `restoreTravellers`, or the dry run will leak it.
 - **Seeding from the wiki:** `scripts/seed-retinues.mjs` + `scripts/retinues.json`
   upsert retinues (`POST /api/integration/.../retinues`) and members
   (`POST .../tokens`, matched by label; `at` / `routeTo` resolve content

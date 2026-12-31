@@ -356,6 +356,11 @@ When the group is set to deliver on arrival, a member that finishes its route
 leaves the map and its cargo value is added to the group's tally, which
 `list_groups` returns (`tally.delivered`, `tally.lost` and their counts).
 
+A group with `meetsParty: true` reports it to the DM when a member and the
+party are in the same hex at the same moment, with a surprise roll for each
+side (the group's `stealth` modifier and `passivePerception`). `list_tokens`
+shows the last such meeting as `lastMet`.
+
 ### `generate_settlement_clues`
 
 ```json

@@ -332,6 +332,23 @@ export const CargoSchema = z.object({
 });
 export type Cargo = z.infer<typeof CargoSchema>;
 
+/** Who was caught off guard when the party and a mover met (#199). */
+export const SurpriseSchema = z.enum(['neither', 'party', 'mover', 'both']);
+export type Surprise = z.infer<typeof SurpriseSchema>;
+
+/** A mover's last meeting with the party (#199): when, where, and who was surprised. DM only. */
+export const MeetingRecordSchema = z.object({
+  at: z.number(),
+  mapId: z.string(),
+  q: z.number().int(),
+  r: z.number().int(),
+  surprise: SurpriseSchema,
+});
+export type MeetingRecord = z.infer<typeof MeetingRecordSchema>;
+
+/** A mover that met the party is not reported again for this long. */
+export const MEETING_COOLDOWN_MINUTES = 24 * 60;
+
 /**
  * A group's running count of what its members carried (#200): cargo that
  * reached the end of a route, and cargo lost with a member that was
@@ -425,6 +442,15 @@ export const RetinueSchema = z.object({
   onArrival: z.enum(['stay', 'deliver']).default('stay'),
   /** DM only: the running count of cargo delivered and lost. */
   tally: GroupTallySchema.default(EMPTY_TALLY),
+  /**
+   * DM only (#199): report it when a member and the party share a hex at the
+   * same moment. Off by default, so a town full of NPC tokens stays quiet.
+   */
+  meetsParty: z.boolean().default(false),
+  /** DM only: the members' Stealth modifier, rolled against the party's best passive Perception. */
+  stealth: z.number().int().min(-10).max(30).default(0),
+  /** DM only: the members' passive Perception, which the party's Stealth roll has to reach. */
+  passivePerception: z.number().int().min(1).max(40).default(10),
 });
 export type Retinue = z.infer<typeof RetinueSchema>;
 
@@ -885,6 +911,8 @@ export const TokenSchema = z.object({
   journal: z.array(JournalEntrySchema).max(5000).default([]),
   /** DM only: what it carries (#200); null = nothing worth counting. */
   cargo: CargoSchema.nullable().default(null),
+  /** DM only: the last time it and the party shared a hex (#199); null = never. */
+  lastMet: MeetingRecordSchema.nullable().default(null),
 });
 export type Token = z.infer<typeof TokenSchema>;
 
@@ -912,6 +940,7 @@ export function tokenPlayerView(token: Token, orders = false): Token {
     observation: 10,
     journal: [],
     cargo: null,
+    lastMet: null,
   };
 }
 
@@ -957,6 +986,8 @@ export const MoverSummarySchema = z.object({
   fogVisible: z.boolean().default(false),
   /** DM only: what it carries (#200). */
   cargo: CargoSchema.nullable().default(null),
+  /** DM only: the last meeting with the party (#199). */
+  lastMet: MeetingRecordSchema.nullable().default(null),
 });
 export type MoverSummary = z.infer<typeof MoverSummarySchema>;
 

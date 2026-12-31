@@ -975,6 +975,9 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
         journey: 'journey' in given ? rn.journey : merged[i]!.journey,
         onArrival: 'onArrival' in given ? rn.onArrival : merged[i]!.onArrival,
         tally: 'tally' in given ? rn.tally : merged[i]!.tally,
+        meetsParty: 'meetsParty' in given ? rn.meetsParty : merged[i]!.meetsParty,
+        stealth: 'stealth' in given ? rn.stealth : merged[i]!.stealth,
+        passivePerception: 'passivePerception' in given ? rn.passivePerception : merged[i]!.passivePerception,
       };
     });
     if (merged.length > 50) return c.json({ error: 'Too many retinues' }, 400);
@@ -1156,6 +1159,7 @@ export function createApp(store: Store, hub: Hub, security: SecurityOptions = {}
       observation: input.observation ?? existing?.observation ?? 10,
       journal: existing?.journal ?? [],
       cargo: input.cargo !== undefined ? input.cargo : (existing?.cargo ?? null),
+      lastMet: existing?.lastMet ?? null,
     };
     // A re-placed token starts fresh: its old journey no longer applies.
     const moved = existing && (existing.q !== q || existing.r !== r);

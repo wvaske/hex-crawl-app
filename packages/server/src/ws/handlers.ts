@@ -65,6 +65,15 @@ import { deliverDiscoveries as deliver } from '../engine/deliver.js';
 import { evaluateTrails, noteTrailCell, trailBearings, type TrailFind } from '../engine/trails.js';
 import { generateSettlementClues } from '../engine/settlements.js';
 import { rollEncounter } from '../engine/encounters.js';
+import {
+  findMeetings,
+  meetingGroups,
+  rollSurprise,
+  standingTracks,
+  walkingTrack,
+  type Meeting,
+  type PartyTrack,
+} from '../engine/meetings.js';
 import { rerollWeatherForNewDay, setWeather, weatherLogText } from '../engine/weather.js';
 import {
   advanceTravellers,
@@ -76,6 +85,7 @@ import {
   pruneTracks,
   restoreTravellers,
   retinueOf,
+  type TravellerMove,
   type TravellerTick,
 } from '../engine/travellers.js';
 import { startConnector, stopConnector } from '../engine/ddbGameLog.js';
@@ -450,6 +460,7 @@ export const handlers: Record<ClientCommand['kind'], Handler> = {
       observation: 10,
       journal: [],
       cargo: cmd.cargo ?? null,
+      lastMet: null,
     };
     // A retinue member wears its cell's colours unless told otherwise.
     const retinue = retinueOf(ctx.runtime, token);
@@ -2062,9 +2073,15 @@ function logDailyWeather(ctx: Ctx, beforeMinutes: number): void {
  * Move every routed NPC for a clock advance and log the arrivals (DM only:
  * the DM decides what the party hears of a courier reaching a city).
  */
-function runTravellers(ctx: Ctx, beforeMinutes: number, afterMinutes: number): TravellerTick {
+function runTravellers(
+  ctx: Ctx,
+  beforeMinutes: number,
+  afterMinutes: number,
+  walking: { tracks: PartyTrack[]; tokenIds: ReadonlySet<string> } | null = null,
+): TravellerTick {
   const moves = advanceTravellers(ctx.runtime, beforeMinutes, afterMinutes, ctx.rng);
   const prunes = pruneTracks(ctx.runtime, afterMinutes);
+  const meetings = reportMeetings(ctx, moves, beforeMinutes, afterMinutes, walking);
   for (const m of moves) {
     for (const enc of m.encounters) {
       const e = ctx.runtime.appendLog(
@@ -2140,7 +2157,96 @@ function runTravellers(ctx: Ctx, beforeMinutes: number, afterMinutes: number): T
     deliverDiscoveries(ctx, evaluateKnowledge(ctx.runtime, mapId));
     deliverTrailFinds(ctx, evaluateTrails(ctx.runtime, mapId));
   }
-  return { moves, prunes };
+  return { moves, prunes, meetings };
+}
+
+/**
+ * The party crossing paths with a mover (#199): for every meeting this tick,
+ * roll surprise for both sides, stamp the mover, and tell the DM. Players are
+ * told nothing and no token changes visibility: what the party sees is the
+ * DM's call. `walking` is the party that moved this tick; every other PC
+ * token stood where it is.
+ */
+function reportMeetings(
+  ctx: Ctx,
+  moves: TravellerMove[],
+  beforeMinutes: number,
+  afterMinutes: number,
+  walking: { tracks: PartyTrack[]; tokenIds: ReadonlySet<string> } | null,
+): NonNullable<TravellerTick['meetings']> {
+  const runtime = ctx.runtime;
+  if (!meetingGroups(runtime).size) return [];
+  const tracks = [
+    ...(walking?.tracks ?? []),
+    ...standingTracks(runtime, beforeMinutes, afterMinutes, walking?.tokenIds),
+  ];
+  const stamped: NonNullable<TravellerTick['meetings']> = [];
+  for (const m of findMeetings(runtime, tracks, moves, beforeMinutes, afterMinutes)) {
+    const rolls = rollSurprise(runtime, tracks[m.track]!.characterIds, m.group, ctx.rng);
+    const token = runtime.findToken(m.tokenId);
+    if (token) {
+      stamped.push({ tokenId: token.id, lastMetBefore: token.lastMet });
+      runtime.updateToken(token.mapId, token.id, {
+        lastMet: { at: m.at, mapId: m.mapId, q: m.q, r: m.r, surprise: rolls.surprise },
+      });
+    }
+    const where = hexLocationLabel(runtime, { mapId: m.mapId, q: m.q, r: m.r });
+    const who =
+      rolls.surprise === 'both'
+        ? 'Both sides are surprised'
+        : rolls.surprise === 'party'
+          ? 'The party is surprised'
+          : rolls.surprise === 'mover'
+            ? `${m.label} is surprised`
+            : 'Neither side is surprised';
+    const entry = runtime.appendLog(
+      'encounter',
+      `The party and ${m.label} meet at ${where} — ${campaignClock(ctx, m.at)}. ${who} ` +
+        `(${m.label} Stealth ${rolls.moverStealth.total} against the party's passive Perception ${rolls.partyPassive}; ` +
+        `party Stealth ${rolls.partyStealthTotal} against its passive Perception ${rolls.moverPassive}).`,
+      'dm',
+      {
+        meeting: true,
+        triggered: true,
+        traveller: true,
+        tokenId: m.tokenId,
+        groupId: m.group.id,
+        mapId: m.mapId,
+        q: m.q,
+        r: m.r,
+        at: m.at,
+        surprise: rolls.surprise,
+        rolls: rolls as unknown as Record<string, unknown>,
+      },
+    );
+    notifyLog(ctx, entry);
+  }
+  return stamped;
+}
+
+/**
+ * Would the walking party meet a mover on the way (#199)? Runs the movers
+ * over the planned span, reads the first meeting off their timed steps, and
+ * puts everything back: nothing is committed and no dice are rolled. The real
+ * tick then runs only as far as the party actually gets.
+ */
+function previewMeeting(ctx: Ctx, tracks: PartyTrack[], beforeMinutes: number, endMinutes: number): Meeting | null {
+  const runtime = ctx.runtime;
+  // A mover that only banked minutes leaves no move record to restore from.
+  const credits: [string, number][] = [];
+  for (const rt of runtime.mapStates.values()) {
+    for (const t of rt.tokens.values()) {
+      if (t.kind === 'npc' && t.route.length) credits.push([t.id, t.travelCredit]);
+    }
+  }
+  const moves = advanceTravellers(runtime, beforeMinutes, endMinutes, null);
+  const first = findMeetings(runtime, tracks, moves, beforeMinutes, endMinutes)[0] ?? null;
+  restoreTravellers(runtime, { moves, prunes: [] });
+  for (const [id, credit] of credits) {
+    const t = runtime.findToken(id);
+    if (t && t.travelCredit !== credit) runtime.updateToken(t.mapId, t.id, { travelCredit: credit });
+  }
+  return first;
 }
 
 /** "silver bars (500)" / "nothing of note" for delivery and interception lines. */
@@ -2728,14 +2834,76 @@ function performTravel(
     }
   }
 
+  // -- 0b. a mover on the way (#199) ------------------------------------------
+  // If the party and a mover of a meeting group would share a hex at the same
+  // moment, the party stops there, and the clock runs to the moment they meet
+  // (a caravan can roll in while the party is still crossing the hex). Worked
+  // out against the movers' planned steps before anything is committed, so
+  // the tick below only covers the stretch actually walked.
+  // Party members keep their places as the party moves, so each distinct
+  // offset from the dragged token walks its own line of hexes, with only the
+  // characters standing there.
+  const pcLines = new Map<string, { dq: number; dr: number; characterIds: string[] }>();
+  for (const m of partyMembers(ctx, token)) {
+    if (m.kind !== 'pc') continue;
+    const dq = m.q - token.q;
+    const dr = m.r - token.r;
+    const line = pcLines.get(`${dq},${dr}`) ?? { dq, dr, characterIds: [] };
+    if (m.characterId) line.characterIds.push(m.characterId);
+    pcLines.set(`${dq},${dr}`, line);
+  }
+  const walkingTracks = (base: HexCoord, walk: HexCoord[], arrivals: number[], start: number, end: number) =>
+    [...pcLines.values()].map((l) =>
+      walkingTrack(
+        map.id,
+        { q: base.q + l.dq, r: base.r + l.dr },
+        walk.map((h) => ({ q: h.q + l.dq, r: h.r + l.dr })),
+        arrivals,
+        start,
+        end,
+        l.characterIds,
+      ),
+    );
+  const walkTimes = (walk: HexCoord[]): number[] => {
+    const time = runtime.campaign.time;
+    const perHex = minutesPerHex(
+      map.milesPerHex,
+      resolveTravelMode(time.travelMode, settings.customTravelModes),
+      time.pace,
+    );
+    let clock = time.minutes;
+    return walk.map((h, i) => (clock += perHex * stepCost(rt.edges, i === 0 ? from : walk[i - 1]!, h, WALKED)));
+  };
+  let meetingAt: number | null = null;
+  if (isParty && steps.length && meetingGroups(runtime).size) {
+    const start = runtime.campaign.time.minutes;
+    const arrivals = walkTimes(steps);
+    const end = arrivals[arrivals.length - 1]!;
+    const first = previewMeeting(ctx, walkingTracks(from, steps, arrivals, start, end), start, end);
+    if (first) {
+      // Span 0 is the hex the party set out from, span n is steps[n - 1].
+      if (first.span < steps.length) {
+        steps = steps.slice(0, first.span);
+        stoppedBy = 'encounter';
+      }
+      meetingAt = first.at;
+    }
+  }
+
   // -- 1. encounter checks along the way ------------------------------------
   if (isParty && steps.length) {
     const halt = autoEncounterChecks(ctx, map, steps);
     if (halt !== null) {
+      // The encounter comes first: stopped short of the meeting hex, or in
+      // it before the mover arrives. The party has not chosen to wait there,
+      // so the clock stops at the encounter and the meeting never happens.
+      if (meetingAt !== null && meetingAt > walkTimes(steps)[halt]!) meetingAt = null;
       steps = steps.slice(0, halt + 1);
       stoppedBy = 'encounter';
     }
   }
+  // Read before the clock moves: when the party enters each hex it walks.
+  const stepArrivals = isParty ? walkTimes(steps) : [];
   const to = opts.teleport ? (path[path.length - 1] ?? from) : (steps[steps.length - 1] ?? from);
   const toVisit = structuredClone(runtime.hexVisit(map.id, to.q, to.r));
   const walked: TravelPath = opts.teleport ? [to] : [from, ...steps];
@@ -2772,6 +2940,9 @@ function performTravel(
     const time = runtime.campaign.time;
     const mode = resolveTravelMode(time.travelMode, runtime.campaign.settings.customTravelModes);
     minutes = effort * minutesPerHex(map.milesPerHex, mode, time.pace);
+    // Halted by a mover that arrived while the party was in the hex: the
+    // clock runs on to that moment.
+    if (meetingAt !== null) minutes = Math.max(minutes, meetingAt - time.minutes);
     if (parked) {
       runtime.addHexTime(parked.mapId, parked.q, parked.r, time.minutes - parked.arrivedMinutes);
     }
@@ -2783,7 +2954,10 @@ function performTravel(
     // Travel that crosses midnight brings a new day's weather with it (#79).
     logDailyWeather(ctx, before);
     // The player tick: NPCs on a route cover the same stretch of clock.
-    travellerTick = runTravellers(ctx, before, arrivedMinutes);
+    travellerTick = runTravellers(ctx, before, arrivedMinutes, {
+      tracks: walkingTracks(opts.teleport ? to : from, steps, stepArrivals, before, arrivedMinutes),
+      tokenIds: new Set(prior.map((p) => p.id)),
+    });
   }
 
   // -- 4. the travel line ----------------------------------------------------
