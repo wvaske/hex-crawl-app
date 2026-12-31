@@ -363,6 +363,7 @@ export function migrate(d: DB): void {
   ensureColumn(d, 'trail_discovery', 'notes', "TEXT NOT NULL DEFAULT '[]'");
   // What a mover carries (#200): JSON `{label, value}` or NULL.
   ensureColumn(d, 'token', 'cargo', 'TEXT');
+  ensureColumn(d, 'token', 'last_met', 'TEXT');
   ensureColumn(d, 'token', 'visible_through_fog', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(d, 'token', 'note', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(d, 'token', 'route', "TEXT NOT NULL DEFAULT '[]'");

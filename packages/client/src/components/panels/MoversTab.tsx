@@ -6,6 +6,7 @@ import {
   PACE_LABEL,
   TRAVEL_PACES,
   contentCoversHex,
+  formatCalendarClock,
   formatDuration,
   groupControlFor,
   groupPlayerVisibility,
@@ -171,6 +172,7 @@ function MoverRow({
     : 'On foot, Normal';
   const token = useSession((s) => s.state?.mapState?.tokens.find((t) => t.id === m.tokenId) ?? null);
   const map = useSession((s) => activeMap(s.state));
+  const calendar = useSession((s) => s.state?.campaign.settings.calendar);
   const draft = useUi((s) => s.routeDraft);
   const managerOpen = useUi((s) => s.tokenManager !== null);
 
@@ -220,6 +222,13 @@ function MoverRow({
           <span title="Cargo (DM only)">
             📦 {m.cargo.label || 'cargo'}
             {m.cargo.value > 0 && ` (${m.cargo.value.toLocaleString()})`}
+          </span>
+        )}
+        {m.lastMet && (
+          <span title="The last time it and the party shared a hex (DM only). Not reported again for a day after.">
+            ⚔️ met the party at {m.lastMet.q},{m.lastMet.r} · {formatCalendarClock(m.lastMet.at, calendar)}
+            {m.lastMet.surprise !== 'neither' &&
+              ` · ${m.lastMet.surprise === 'both' ? 'both' : m.lastMet.surprise === 'party' ? 'party' : 'it was'} surprised`}
           </span>
         )}
       </div>

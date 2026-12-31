@@ -1120,6 +1120,44 @@ function GroupEditor({
         </div>
       </Section>
 
+      <Section title="Meeting the party">
+        <div className={GRID}>
+          <label
+            className="inline-flex items-center gap-1.5 text-sm text-ink-200 cursor-pointer col-span-2"
+            title="When a member and the party are in the same hex at the same moment, you get a log line and a toast with who is surprised, and a travelling party stops there. No chance roll: same hex, same time, they meet. Players are told nothing. The same member is not reported again for a day."
+          >
+            <input
+              type="checkbox"
+              checked={group.meetsParty ?? false}
+              onChange={(e) => patch({ meetsParty: e.target.checked })}
+            />
+            Report it when a member and the party share a hex
+          </label>
+          <Field label="Stealth modifier">
+            <DraftInput
+              type="number"
+              min={-10}
+              max={30}
+              required
+              value={String(group.stealth ?? 0)}
+              title="Rolled as d20 + this against the party's best passive Perception. Reaching it surprises the party."
+              onCommit={(v) => patch({ stealth: Math.max(-10, Math.min(30, Math.round(Number(v) || 0))) })}
+            />
+          </Field>
+          <Field label="Passive Perception">
+            <DraftInput
+              type="number"
+              min={1}
+              max={40}
+              required
+              value={String(group.passivePerception ?? 10)}
+              title="The party's lowest Stealth roll has to reach this to surprise the members."
+              onCommit={(v) => patch({ passivePerception: Math.max(1, Math.min(40, Math.round(Number(v) || 10))) })}
+            />
+          </Field>
+        </div>
+      </Section>
+
       {first ? (
         <Section title={`All ${count}`}>
           <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
@@ -1547,6 +1585,9 @@ function NewGroup({ groups, go }: { groups: Retinue[]; go: (view: TokenManagerVi
             journey: null,
             onArrival: 'stay' as const,
             tally: { delivered: 0, deliveredCount: 0, lost: 0, lostCount: 0 },
+            meetsParty: false,
+            stealth: 0,
+            passivePerception: 10,
           },
         ],
       },

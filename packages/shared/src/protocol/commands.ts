@@ -387,6 +387,10 @@ export const GroupUpdateCommand = z.object({
       journey: GroupJourneySchema.nullable(),
       /** What a member does at the end of a route (#200). */
       onArrival: z.enum(['stay', 'deliver']),
+      /** Report a member sharing a hex with the party, and the numbers its surprise roll uses (#199). */
+      meetsParty: z.boolean(),
+      stealth: z.number().int().min(-10).max(30),
+      passivePerception: z.number().int().min(1).max(40),
       /** The DM correcting the count by hand (#200). */
       tally: z.object({
         delivered: z.number().min(0),

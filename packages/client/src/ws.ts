@@ -112,6 +112,10 @@ function handleMessage(msg: ServerMessage): void {
         session.pushToast({ kind: 'info', title: 'Travel interrupted', text: msg.entry.text });
       } else if (msg.kind === 'log.appended' && msg.entry.kind === 'undo') {
         session.pushToast({ kind: 'info', title: 'Undone', text: msg.entry.text });
+      } else if (msg.kind === 'log.appended' && msg.entry.kind === 'encounter' && msg.entry.data?.meeting) {
+        // The party and a mover in the same hex at the same moment (#199).
+        // DM only; the line already says who is surprised.
+        session.pushToast({ kind: 'discovery', title: '⚔️ Paths cross', text: msg.entry.text });
       } else if (msg.kind === 'log.appended' && msg.entry.kind === 'encounter') {
         const triggered = msg.entry.data?.triggered !== false;
         // The DM runs a triggered encounter from a dialog instead of a toast:
